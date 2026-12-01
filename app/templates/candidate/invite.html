@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Your invitation{% endblock %}
+{% block content %}
+<h1>{{ invite.title }}</h1>
+{% if invite.candidate_name %}<p>Hello {{ invite.candidate_name }},</p>{% endif %}
+<p>You've been invited to a screening exam. First, confirm your identity by signing in with the account that uses the email address this invitation was sent to.</p>
+<p class="muted">We only receive your name, email address and an account identifier. We never see your password.</p>
+{% if providers %}
+  <div class="stack">
+    {% for name, label in providers %}
+      <a class="button provider provider-{{ name }}" href="{{ url_for('auth.login', purpose='candidate', provider=name) }}">Continue with {{ label }}</a>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="flash flash-error">Sign-in isn't configured yet. Please contact your recruiter.</div>
+{% endif %}
+{% endblock %}

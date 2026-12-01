@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit question' if qid else 'New question' }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('admin.questions') }}">← Question bank</a></p>
+<h1>{{ 'Edit question' if qid else 'New question' }}</h1>
+
+{% if not qid %}
+<nav class="tabs" aria-label="Question type">
+  {% for k in kinds %}
+    <a href="{{ url_for('admin.edit_question', kind=k) }}" class="{{ 'current' if k == form.kind }}"
+       {% if k == form.kind %}aria-current="page"{% endif %}>{{ k.replace('_', ' ') }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+{% if used %}
+  <div class="flash">This question has appeared in {{ used }} attempt{{ 's' if used != 1 }}. Those attempts keep the version the candidate was shown and how it was graded. Your edits apply to new attempts only.</div>
+{% endif %}
+
+<form method="post" class="form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="kind" value="{{ form.kind }}">
+  <label>ID {% if qid %}<span class="muted small">(can't be changed)</span>{% endif %}
+    <input name="external_id" value="{{ form.external_id or '' }}" {{ 'readonly' if qid else 'required' }}
+           pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" maxlength="64" placeholder="sql-window-003">
+  </label>
+  <label>Prompt <textarea name="prompt" rows="4" required maxlength="8000">{{ form.prompt or '' }}</textarea></label>
+
+  {% if form.kind == 'multiple_choice' %}
+    <label>Options, one per line. Start each correct option with <code>*</code>.
+      <textarea name="options" rows="6" required placeholder="LEFT JOIN&#10;* INNER JOIN&#10;FULL OUTER JOIN">{{ form.options or '' }}</textarea>
+    </label>
+    <label class="choice"><input type="checkbox" name="multiple" {{ 'checked' if form.multiple }}> Select all that apply (all-or-nothing scoring)</label>
+  {% elif form.kind == 'matching' %}
+    <label>Pairs, one per line as <code>left =&gt; right</code>
+      <textarea name="pairs" rows="6" required placeholder="groupby() => Split rows into groups&#10;merge() => Join on key columns">{{ form.pairs or '' }}</textarea>
+    </label>
+    <label>Distractors: extra right-hand answers that match nothing (optional, one per line)
+      <textarea name="distractors" rows="2">{{ form.distractors or '' }}</textarea>
+    </label>
+  {% else %}
+    <label>Rubric (reviewers only; candidates never see this)
+      <textarea name="rubric" rows="4" maxlength="8000">{{ form.rubric or '' }}</textarea>
+    </label>
+    <label>Maximum answer length (characters) <input type="number" name="max_length" min="1" max="20000" value="{{ form.max_length or 2000 }}"></label>
+  {% endif %}
+
+  <div class="grid-3">
+    <label>Category <input name="category" value="{{ form.category or '' }}" maxlength="100" placeholder="SQL"></label>
+    <label>Level <input name="level" value="{{ form.level or '' }}" maxlength="50" placeholder="Junior"></label>
+    <label>Points <input type="number" name="points" step="0.25" min="0.25" max="1000" value="{{ form.points or 1 }}"></label>
+    <label>Time limit (seconds) <input type="number" name="time_limit_seconds" min="10" max="7200" value="{{ form.time_limit_seconds or '' }}" placeholder="exam default"></label>
+  </div>
+  <fieldset>
+    <legend>Roles</legend>
+    <div class="row">
+      {% for r in roles %}
+        <label class="choice"><input type="checkbox" name="roles" value="{{ r.slug }}" {{ 'checked' if r.slug in form.roles }}> {{ r.name }}</label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  <div class="row">
+    <button class="button primary">Save question</button>
+    {% if qid %}<a href="{{ url_for('admin.preview_question', qid=qid) }}">Preview as candidate</a>{% endif %}
+  </div>
+</form>
+{% endblock %}

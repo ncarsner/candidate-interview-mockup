@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Welcome{% endblock %}
+{% block content %}
+<h1>Candidate Screening</h1>
+<p>If you're a candidate, please open the personal invitation link you received by email. Links are single-person and expire, so ask your recruiter for a new one if yours no longer works.</p>
+<p class="muted">Hiring team? <a href="{{ url_for('admin.login') }}">Sign in</a>.</p>
+{% endblock %}

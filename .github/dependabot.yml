@@ -1,0 +1,23 @@
+version: 2
+# Every ecosystem waits 7 days after a release before proposing it, matching the `exclude-newer = "7 days"` cooling-off period in pyproject.toml. Dependabot security updates aren't delayed by the cooldown.
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule: { interval: weekly }
+    cooldown:
+      default-days: 7
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }
+    cooldown:
+      default-days: 7

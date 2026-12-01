@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Thank you{% endblock %}
+{% block content %}
+<h1>Thank you{% if invite.candidate_name %}, {{ invite.candidate_name }}{% endif %}!</h1>
+{% if attempt.status == 'expired' %}
+  <p>The time limit was reached. Everything you submitted before then has been recorded.</p>
+{% else %}
+  <p>Your answers to <strong>{{ invite.title }}</strong> have been submitted.</p>
+{% endif %}
+<p>The hiring team will review your responses and be in touch about next steps. You can close this window.</p>
+{% endblock %}
