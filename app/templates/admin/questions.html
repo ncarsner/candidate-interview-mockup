@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Questions{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <h1>Question bank</h1>
+  <a class="button primary" href="{{ url_for('admin.edit_question') }}">New question</a>
+</div>
+
+<section class="card">
+  <h2>Import</h2>
+  <p class="muted">Upload a JSON bank (format in <code>docs/question-format.md</code>). Questions are matched by <code>id</code> and updated in place. Keep real banks <strong>out of the public repository</strong>. They contain answer keys.</p>
+  <form method="post" action="{{ url_for('admin.import_questions') }}" enctype="multipart/form-data" class="row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="file" name="bank" accept="application/json,.json" required>
+    <button class="button">Import</button>
+  </form>
+</section>
+
+<form method="get" class="row filters">
+  <select name="role">
+    <option value="">All roles</option>
+    {% for r in roles %}<option value="{{ r.slug }}" {{ 'selected' if r.slug == role }}>{{ r.name }}</option>{% endfor %}
+  </select>
+  <select name="kind">
+    <option value="">All types</option>
+    {% for k in kinds %}<option value="{{ k }}" {{ 'selected' if k == kind }}>{{ k.replace('_', ' ') }}</option>{% endfor %}
+  </select>
+  <button class="button">Filter</button>
+</form>
+
+<table class="data">
+  <thead><tr><th>ID</th><th>Type</th><th>Prompt</th><th>Category</th><th>Level</th><th>Roles</th><th>Pts</th><th>Timer</th><th></th></tr></thead>
+  <tbody>
+  {% for q in questions %}
+    <tr class="{{ '' if q.active else 'inactive' }}">
+      <td><a href="{{ url_for('admin.edit_question', qid=q.id) }}"><code>{{ q.external_id }}</code></a></td>
+      <td>{{ q.kind.replace('_', ' ') }}</td>
+      <td class="clip">{{ q.prompt }}</td>
+      <td>{{ q.category }}</td>
+      <td>{{ q.level }}</td>
+      <td>{{ q.roles|reject('none')|join(', ') }}</td>
+      <td>{{ q.points|float|round(2) }}</td>
+      <td>{{ (q.time_limit_seconds ~ 's') if q.time_limit_seconds else '—' }}</td>
+      <td class="row">
+        <a href="{{ url_for('admin.preview_question', qid=q.id) }}">Preview</a>
+        <form method="post" action="{{ url_for('admin.toggle_question', qid=q.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="link">{{ 'Retire' if q.active else 'Restore' }}</button>
+        </form>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="9" class="muted">No questions match.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

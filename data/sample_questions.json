@@ -1,0 +1,176 @@
+{
+  "roles": [
+    {
+      "slug": "sample-analyst",
+      "name": "Sample Data Analyst",
+      "description": "Demonstration role for local development and tests. Never assign real exams to it."
+    },
+    {
+      "slug": "sample-developer",
+      "name": "Sample Developer",
+      "description": "Demonstration role for local development and tests. Never assign real exams to it."
+    }
+  ],
+  "questions": [
+    {
+      "id": "sample-sql-mc-001",
+      "kind": "multiple_choice",
+      "category": "SQL",
+      "level": "Entry-Level",
+      "roles": [
+        "sample-analyst",
+        "sample-developer"
+      ],
+      "prompt": "Which JOIN returns only rows that have matching values in both tables?",
+      "options": [
+        "LEFT JOIN",
+        "INNER JOIN",
+        "FULL OUTER JOIN",
+        "CROSS JOIN"
+      ],
+      "correct": [
+        1
+      ],
+      "time_limit_seconds": 60
+    },
+    {
+      "id": "sample-sql-mc-002",
+      "kind": "multiple_choice",
+      "category": "SQL",
+      "level": "Junior",
+      "roles": [
+        "sample-analyst",
+        "sample-developer"
+      ],
+      "prompt": "Which of the following are window functions? (Select all that apply.)",
+      "options": [
+        "ROW_NUMBER()",
+        "COALESCE()",
+        "LAG()",
+        "SUBSTRING()",
+        "RANK()"
+      ],
+      "correct": [
+        0,
+        2,
+        4
+      ],
+      "multiple": true,
+      "time_limit_seconds": 90,
+      "points": 2
+    },
+    {
+      "id": "sample-python-mc-001",
+      "kind": "multiple_choice",
+      "category": "Python",
+      "level": "Entry-Level",
+      "roles": [
+        "sample-analyst",
+        "sample-developer"
+      ],
+      "prompt": "Which built-in Python type is immutable?",
+      "options": [
+        "list",
+        "dict",
+        "tuple",
+        "set"
+      ],
+      "correct": [
+        2
+      ],
+      "time_limit_seconds": 45
+    },
+    {
+      "id": "sample-http-mc-001",
+      "kind": "multiple_choice",
+      "category": "Web",
+      "level": "Junior",
+      "roles": [
+        "sample-developer"
+      ],
+      "prompt": "Which HTTP status code indicates the client must authenticate to get the requested response?",
+      "options": [
+        "401",
+        "403",
+        "404",
+        "500"
+      ],
+      "correct": [
+        0
+      ],
+      "time_limit_seconds": 45
+    },
+    {
+      "id": "sample-pandas-match-001",
+      "kind": "matching",
+      "category": "Pandas",
+      "level": "Junior",
+      "roles": [
+        "sample-analyst"
+      ],
+      "prompt": "Match each pandas method to what it does.",
+      "pairs": [
+        [
+          "df.groupby()",
+          "Split rows into groups for aggregation"
+        ],
+        [
+          "df.merge()",
+          "Combine DataFrames on key columns"
+        ],
+        [
+          "df.fillna()",
+          "Replace missing values"
+        ]
+      ],
+      "distractors": [
+        "Sort the index alphabetically"
+      ],
+      "points": 3,
+      "time_limit_seconds": 120
+    },
+    {
+      "id": "sample-short-001",
+      "kind": "short_answer",
+      "category": "Data Quality",
+      "level": "Entry-Level",
+      "roles": [
+        "sample-analyst",
+        "sample-developer"
+      ],
+      "prompt": "A daily report total dropped 40% overnight. Describe the first three checks you would run before reporting the change.",
+      "points": 5,
+      "time_limit_seconds": 600,
+      "max_length": 2000,
+      "rubric": "5: checks data freshness/completeness, upstream or schema changes, and filter/logic changes before concluding. 3: two relevant checks. 0: accepts the number at face value."
+    },
+    {
+      "id": "sample-short-002",
+      "kind": "short_answer",
+      "category": "Communication",
+      "level": "Any",
+      "roles": [
+        "sample-analyst"
+      ],
+      "prompt": "Explain a median versus a mean to a non-technical stakeholder, using an example where they differ.",
+      "points": 5,
+      "time_limit_seconds": 300,
+      "max_length": 1500,
+      "rubric": "5: correct definitions, a concrete skewed example, and plain language. 3: correct but abstract. 0: incorrect."
+    },
+    {
+      "id": "sample-short-003",
+      "kind": "short_answer",
+      "category": "Web",
+      "level": "Junior",
+      "roles": [
+        "sample-developer"
+      ],
+      "prompt": "Describe how you would make an endpoint idempotent when clients may retry requests.",
+      "points": 5,
+      "time_limit_seconds": 600,
+      "max_length": 2000,
+      "rubric": "5: idempotency keys or natural keys, safe retries, and storage of results. 3: partial mechanism. 0: no mechanism."
+    }
+  ]
+}

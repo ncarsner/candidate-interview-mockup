@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Admins{% endblock %}
+{% block content %}
+<h1>Administrators</h1>
+<p class="muted">Admins sign in through SSO. Access is granted to emails listed here, plus those configured in the environment.</p>
+{% if env_admins or env_domains %}
+  <p class="small">From environment: {{ env_admins|join(', ') }}
+    {% if env_domains %}{{ ', ' if env_admins }}anyone at {{ env_domains|join(', ') }}{% endif %}</p>
+{% endif %}
+<table class="data">
+  {% for a in admins %}
+    <tr>
+      <td>{{ a.email }}</td>
+      <td>
+        {% if a.email != admin_email %}
+        <form method="post" class="inline" data-confirm="Remove {{ a.email }}?">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="email" value="{{ a.email }}">
+          <button class="link danger" name="action" value="remove">Remove</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td class="muted">No admins in the database.</td></tr>
+  {% endfor %}
+</table>
+<form method="post" class="row">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="email" name="email" placeholder="colleague@example.com" required>
+  <button class="button" name="action" value="add">Add admin</button>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/admin.js') }}" defer></script>{% endblock %}

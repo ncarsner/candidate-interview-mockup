@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}{{ exam.title }}{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <h1>{{ exam.title }}</h1>
+  <div class="row">
+    <a class="button" href="{{ url_for('admin.edit_exam', exam_id=exam.id) }}">Edit</a>
+    <a class="button" href="{{ url_for('admin.export_results', exam_id=exam.id) }}">Export CSV</a>
+  </div>
+</div>
+<dl class="facts">
+  <dt>Role</dt><dd>{{ exam.role_name }}</dd>
+  <dt>Draws</dt><dd>{{ exam.question_count }} of {{ pool }} matching questions{% if pool < exam.question_count %} <span class="warn">(pool too small)</span>{% endif %}</dd>
+  <dt>Time</dt><dd>{{ exam.time_limit_minutes }} min{% if exam.default_question_seconds %}, {{ exam.default_question_seconds }}s/question default{% endif %}</dd>
+  <dt>Filters</dt><dd>{{ (exam.levels + exam.categories + exam.kinds)|join(', ') or 'none' }}</dd>
+  <dt>Status</dt><dd>{{ 'Active' if exam.active else 'Inactive' }}</dd>
+</dl>
+
+<section class="card">
+  <h2>Invite candidates</h2>
+  <form method="post" action="{{ url_for('admin.create_invites', exam_id=exam.id) }}" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>One per line: <code>email</code> or <code>email, Full Name</code>
+      <textarea name="candidates" rows="4" required placeholder="ada@example.com, Ada Lovelace"></textarea>
+    </label>
+    <label>Link valid for (days) <input type="number" name="days" min="1" max="90" value="{{ ttl }}"></label>
+    {% if mail %}
+      <label class="choice"><input type="checkbox" name="send_email" checked> Email each candidate their link</label>
+      <label>Optional note included in the email
+        <textarea name="note" rows="2" maxlength="2000" placeholder="e.g. Expect about 30 minutes. Reply to this email with questions."></textarea>
+      </label>
+    {% else %}
+      <p class="muted small">Email isn't configured (set SMTP_HOST and MAIL_FROM), so copy the links and send them yourself.</p>
+    {% endif %}
+    <button class="button primary">Create invitations</button>
+  </form>
+</section>
+
+<h2>Candidates</h2>
+<table class="data">
+  <thead><tr><th>Candidate</th><th>Invited</th><th>Status</th><th>Score</th><th></th></tr></thead>
+  <tbody>
+  {% for i in invites %}
+    <tr>
+      <td>{{ i.candidate_name }} <span class="muted">{{ i.email }}</span></td>
+      <td>{{ i.created_at.strftime('%Y-%m-%d') }}{% if i.emailed_at %} <span class="muted small">· emailed</span>{% endif %}</td>
+      <td>
+        {% if i.revoked_at %}revoked
+        {% elif i.attempt_id %}{{ i.status }}{% if i.reviewed_at %} · reviewed{% endif %}
+        {% elif i.expired %}expired
+        {% else %}not started{% endif %}
+      </td>
+      <td>{% if i.attempt_id and i.score is not none %}{{ i.score|float|round(2) }} / {{ i.max_score|float|round(2) }}{% endif %}</td>
+      <td class="row">
+        {% if i.attempt_id %}<a href="{{ url_for('admin.attempt', attempt_id=i.attempt_id) }}">Review</a>{% endif %}
+        {% if not i.revoked_at and (not i.attempt_id or i.status == 'in_progress') %}
+          <form method="post" action="{{ url_for('admin.reissue_invite', invite_id=i.id) }}" class="inline"
+                data-confirm="Issue a new link for {{ i.email }}? The old link will stop working.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if mail %}<input type="hidden" name="send_email" value="on">{% endif %}
+            <button class="link">{{ 'Re-send' if mail else 'New link' }}</button>
+          </form>
+          <form method="post" action="{{ url_for('admin.revoke_invite', invite_id=i.id) }}" class="inline" data-confirm="Revoke this invitation? The candidate will lose access immediately.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="link danger">Revoke</button>
+          </form>
+        {% endif %}
+        {% if i.status != 'in_progress' %}
+          <form method="post" action="{{ url_for('admin.delete_invite', invite_id=i.id) }}" class="inline"
+                data-confirm="Permanently delete all data for {{ i.email }} (invitation, answers, activity log)? This can't be undone.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="link danger">Delete data</button>
+          </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">No invitations yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/admin.js') }}" defer></script>{% endblock %}

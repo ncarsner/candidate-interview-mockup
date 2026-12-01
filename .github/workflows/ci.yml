@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Pre-commit hooks (ruff, ty, lockfile, secret and question-bank guards)
+        run: uv run --frozen pre-commit run --all-files --show-diff-on-failure
+      - name: Dependency vulnerability audit
+        run: uv export --frozen --no-dev --no-hashes --format requirements-txt | uv run --frozen pip-audit -r /dev/stdin --disable-pip --no-deps
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Keep this digest identical to docker-compose.yml's db image. Dependabot updates that one but doesn't read workflow service containers.
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: screening_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/screening_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run --frozen pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Docker image builds
+        run: docker build -t screening:ci .

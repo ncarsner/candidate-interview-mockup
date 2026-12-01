@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Question {{ row.position }} of {{ total }}{% endblock %}
+{% block body_class %}exam{% endblock %}
+{% block content %}
+<div class="exam-bar" id="exam-bar"
+     data-question-seconds="{{ remaining.question }}"
+     data-exam-seconds="{{ remaining.exam }}"
+     data-position="{{ row.position }}"
+     data-event-url="{{ url_for('candidate.client_event') }}">
+  <span>Question {{ row.position }} of {{ total }}</span>
+  <span class="timer" aria-live="polite">
+    {% if remaining.question_limited %}This question: <strong id="q-timer">{{ remaining.question }}s</strong> · {% endif %}
+    Exam: <strong id="exam-timer">{{ (remaining.exam // 60) }}m</strong>
+  </span>
+</div>
+
+<form method="post" action="{{ url_for('candidate.answer', position=row.position) }}" id="answer-form" autocomplete="off">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p class="meta muted">{{ row.category }} · {{ row.points|float|round(2) }} pt{{ '' if row.points == 1 else 's' }}</p>
+  <div class="prompt">{{ row.prompt }}</div>
+
+  {% with kind = row.kind %}{% include "_question_fields.html" %}{% endwith %}
+
+  <div class="actions">
+    <button class="button primary" type="submit">Submit answer</button>
+    <span class="muted small">You can't come back to this question after submitting.</span>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/exam.js') }}" defer></script>{% endblock %}

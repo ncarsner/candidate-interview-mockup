@@ -1,0 +1,219 @@
+"""Attempt lifecycle. All timing is enforced server-side using the database clock.
+
+Questions are served one at a time, in order, with no going back. Serving a question stamps `served_at` and a per-question deadline (capped by the exam deadline). Answers arriving after deadline + grace are discarded. The browser countdown is a convenience only; it is never trusted.
+"""
+
+from datetime import timedelta
+
+from flask import current_app
+from psycopg2.extras import Json
+
+from .db import audit
+from .questions import auto_grade, build_presentation, parse_response
+
+
+class ExamUnavailable(Exception):
+    pass
+
+
+def available_question_count(cur, exam):
+    cur.execute(_SELECT_POOL.replace("{cols}", "count(*) AS n").replace("{tail}", ""), _pool_params(exam))
+    return cur.fetchone()["n"]
+
+
+_SELECT_POOL = (
+    "SELECT {cols} FROM questions q "
+    "JOIN question_roles qr ON qr.question_id = q.id "
+    "WHERE qr.role_id = %s AND q.active "
+    "AND (cardinality(%s::text[]) = 0 OR q.level = ANY(%s::text[])) "
+    "AND (cardinality(%s::text[]) = 0 OR q.category = ANY(%s::text[])) "
+    "AND (cardinality(%s::text[]) = 0 OR q.kind = ANY(%s::text[])) {tail}"
+)
+
+
+def _pool_params(exam):
+    return (
+        exam["role_id"],
+        exam["levels"],
+        exam["levels"],
+        exam["categories"],
+        exam["categories"],
+        exam["kinds"],
+        exam["kinds"],
+    )
+
+
+def start_attempt(cur, invite, exam, actor):
+    """Create the attempt for an invite (idempotent). Returns the attempt row."""
+    cur.execute("SELECT * FROM attempts WHERE invite_id = %s", (invite["id"],))
+    existing = cur.fetchone()
+    if existing:
+        return existing
+
+    cur.execute(
+        _SELECT_POOL.replace(
+            "{cols}", "q.id, q.kind, q.prompt, q.payload, q.answer_key, q.points, q.time_limit_seconds"
+        ).replace("{tail}", "ORDER BY random() LIMIT %s"),
+        (*_pool_params(exam), exam["question_count"]),
+    )
+    drawn = cur.fetchall()
+    if not drawn:
+        raise ExamUnavailable("No questions are available for this exam.")
+
+    cur.execute(
+        "INSERT INTO attempts (invite_id, exam_id, deadline_at, max_score) "
+        "VALUES (%s, %s, now() + %s, %s) ON CONFLICT (invite_id) DO NOTHING RETURNING *",
+        (invite["id"], exam["id"], timedelta(minutes=exam["time_limit_minutes"]), sum(q["points"] for q in drawn)),
+    )
+    attempt = cur.fetchone()
+    if attempt is None:  # a concurrent request created it first
+        cur.execute("SELECT * FROM attempts WHERE invite_id = %s", (invite["id"],))
+        return cur.fetchone()
+
+    for position, q in enumerate(drawn, 1):
+        cur.execute(
+            "INSERT INTO attempt_questions (attempt_id, position, question_id, kind, prompt, payload, "
+            "answer_key, points, time_limit_seconds, presentation) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                attempt["id"],
+                position,
+                q["id"],
+                q["kind"],
+                q["prompt"],
+                Json(q["payload"]),
+                Json(q["answer_key"]),
+                q["points"],
+                q["time_limit_seconds"] or exam["default_question_seconds"],
+                Json(build_presentation(q["kind"], q["payload"])),
+            ),
+        )
+    audit(cur, actor, "attempt_started", attempt["id"], {"questions": len(drawn)})
+    return attempt
+
+
+def _lock_attempt(cur, attempt_id):
+    cur.execute("SELECT *, now() AS db_now FROM attempts WHERE id = %s FOR UPDATE", (attempt_id,))
+    return cur.fetchone()
+
+
+def _grace():
+    return timedelta(seconds=current_app.config["ANSWER_GRACE_SECONDS"])
+
+
+def finalize(cur, attempt_id, status, actor):
+    cur.execute(
+        "UPDATE attempt_questions SET timed_out = TRUE WHERE attempt_id = %s AND answered_at IS NULL",
+        (attempt_id,),
+    )
+    # Unanswered auto-gradable questions score zero; short answers stay ungraded.
+    cur.execute(
+        "UPDATE attempt_questions SET auto_score = 0 "
+        "WHERE attempt_id = %s AND answered_at IS NULL AND kind <> 'short_answer'",
+        (attempt_id,),
+    )
+    # An expired attempt ends at its deadline, regardless of when the expiry is detected.
+    cur.execute(
+        "UPDATE attempts SET status = %s, "
+        "submitted_at = CASE WHEN %s = 'expired' THEN LEAST(now(), deadline_at) ELSE now() END "
+        "WHERE id = %s AND status = 'in_progress'",
+        (status, status, attempt_id),
+    )
+    audit(cur, actor, f"attempt_{status}", attempt_id)
+
+
+def current_question(cur, attempt_id, actor):
+    """Return (attempt, question_row) for the question the candidate should see now.
+
+    question_row is None when the attempt is over (submitted, expired, or finished). Serves the next question (starting its timer) if needed.
+    """
+    attempt = _lock_attempt(cur, attempt_id)
+    if attempt is None or attempt["status"] != "in_progress":
+        return attempt, None
+    now = attempt["db_now"]
+    if now > attempt["deadline_at"] + _grace():
+        finalize(cur, attempt_id, "expired", actor)
+        return _lock_attempt(cur, attempt_id), None
+
+    while True:
+        cur.execute(
+            "SELECT aq.*, q.category "
+            "FROM attempt_questions aq JOIN questions q ON q.id = aq.question_id "
+            "WHERE aq.attempt_id = %s AND aq.answered_at IS NULL AND NOT aq.timed_out "
+            "ORDER BY aq.position LIMIT 1",
+            (attempt_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            finalize(cur, attempt_id, "submitted", actor)
+            return _lock_attempt(cur, attempt_id), None
+        if row["served_at"] is None:
+            limit = row["time_limit_seconds"]
+            deadline = attempt["deadline_at"]
+            if limit:
+                deadline = min(deadline, now + timedelta(seconds=limit))
+            cur.execute(
+                "UPDATE attempt_questions SET served_at = %s, deadline_at = %s WHERE attempt_id = %s AND position = %s",
+                (now, deadline, attempt_id, row["position"]),
+            )
+            row["served_at"], row["deadline_at"] = now, deadline
+            return attempt, row
+        if now > row["deadline_at"] + _grace():
+            _time_out(cur, row)
+            continue
+        return attempt, row
+
+
+def _time_out(cur, row):
+    cur.execute(
+        "UPDATE attempt_questions SET timed_out = TRUE, auto_score = %s WHERE attempt_id = %s AND position = %s",
+        (None if row["kind"] == "short_answer" else 0, row["attempt_id"], row["position"]),
+    )
+
+
+def record_answer(cur, attempt_id, position, form, actor):
+    """Store an answer for the current question. Returns 'saved', 'late', or 'stale'."""
+    attempt, row = current_question(cur, attempt_id, actor)
+    if row is None or row["position"] != position:
+        return "stale"  # already answered, timed out, or a replayed/out-of-order post
+    if attempt["db_now"] > row["deadline_at"] + _grace():
+        _time_out(cur, row)
+        audit(cur, actor, "answer_late", attempt_id, {"position": position})
+        return "late"
+    response = parse_response(
+        row["kind"], row["payload"], row["presentation"], form, current_app.config["SHORT_ANSWER_MAX_CHARS"]
+    )
+    score = auto_grade(row["kind"], row["answer_key"], response, row["points"])
+    cur.execute(
+        "UPDATE attempt_questions SET response = %s, auto_score = %s, answered_at = now() "
+        "WHERE attempt_id = %s AND position = %s",
+        (Json(response), score, attempt_id, position),
+    )
+    cur.execute(
+        "SELECT 1 FROM attempt_questions WHERE attempt_id = %s AND answered_at IS NULL AND NOT timed_out LIMIT 1",
+        (attempt_id,),
+    )
+    if cur.fetchone() is None:  # last question: submit now, don't wait for another page load
+        finalize(cur, attempt_id, "submitted", actor)
+    return "saved"
+
+
+def remaining_seconds(attempt, row):
+    now = attempt["db_now"]
+    return {
+        "question": max(0, int((row["deadline_at"] - now).total_seconds())),
+        "exam": max(0, int((attempt["deadline_at"] - now).total_seconds())),
+        "question_limited": row["deadline_at"] < attempt["deadline_at"],
+    }
+
+
+def expire_overdue(cur, actor="system"):
+    """Finalize abandoned attempts whose deadline has passed. Returns how many were closed."""
+    cur.execute(
+        "SELECT id FROM attempts WHERE status = 'in_progress' AND deadline_at + %s < now() FOR UPDATE SKIP LOCKED",
+        (_grace(),),
+    )
+    ids = [r["id"] for r in cur.fetchall()]
+    for attempt_id in ids:
+        finalize(cur, attempt_id, "expired", actor)
+    return len(ids)

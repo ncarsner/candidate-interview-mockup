@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}{{ invite.title }}{% endblock %}
+{% block content %}
+<h1>{{ invite.title }}</h1>
+{% if attempt %}
+  <p>You've already completed this exam. <a href="{{ url_for('candidate.done') }}">View status</a>.</p>
+{% else %}
+  <dl class="facts">
+    <dt>Questions</dt><dd>up to {{ invite.question_count }}</dd>
+    <dt>Total time</dt><dd>{{ invite.time_limit_minutes }} minutes</dd>
+    {% if invite.default_question_seconds %}<dt>Per question</dt><dd>about {{ invite.default_question_seconds }} seconds (some may differ)</dd>{% endif %}
+    <dt>Start by</dt><dd>{{ invite.expires_at.strftime('%Y-%m-%d %H:%M UTC') }}</dd>
+  </dl>
+  {% if invite.instructions %}
+    <section class="instructions">{{ invite.instructions }}</section>
+  {% endif %}
+  <h2>Before you start</h2>
+  <ul>
+    <li>The timer starts when you press <strong>Start exam</strong> and keeps running if you close the page.</li>
+    <li>Questions appear one at a time. Once you submit or skip a question you can't return to it.</li>
+    <li>Some questions have their own time limit. When it runs out, your answer is submitted automatically.</li>
+    <li>Leaving the page or pasting text is noted for the hiring team. It isn't penalized automatically.</li>
+    <li>Use a stable connection. If you get disconnected, re-open your invitation link to resume.</li>
+  </ul>
+  {% if invite.invite_open and invite.active %}
+    <form method="post" action="{{ url_for('candidate.start') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="button primary">Start exam</button>
+    </form>
+  {% else %}
+    <div class="flash flash-error">This invitation can no longer be started. Please contact your recruiter.</div>
+  {% endif %}
+{% endif %}
+{% endblock %}

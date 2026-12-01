@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Exams{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <h1>Exams</h1>
+  <a class="button primary" href="{{ url_for('admin.edit_exam') }}">New exam</a>
+</div>
+<p class="muted">{{ question_total }} active questions in the bank. <a href="{{ url_for('admin.questions') }}">Manage questions</a></p>
+
+{% if exams %}
+<table class="data">
+  <thead><tr><th>Exam</th><th>Role</th><th>Questions</th><th>Time</th><th>Invites</th><th>Completed</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for e in exams %}
+    <tr>
+      <td><a href="{{ url_for('admin.exam', exam_id=e.id) }}">{{ e.title }}</a></td>
+      <td>{{ e.role_name }}</td>
+      <td>{{ e.question_count }}</td>
+      <td>{{ e.time_limit_minutes }} min</td>
+      <td>{{ e.invites }}</td>
+      <td>{{ e.completed }}</td>
+      <td>{{ 'Active' if e.active else 'Inactive' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  <p>No exams yet. Import questions first, then create an exam for a role.</p>
+{% endif %}
+
+<h2>Awaiting review</h2>
+{% if to_review %}
+<table class="data">
+  <thead><tr><th>Candidate</th><th>Exam</th><th>Status</th><th>Submitted</th></tr></thead>
+  <tbody>
+  {% for a in to_review %}
+    <tr>
+      <td><a href="{{ url_for('admin.attempt', attempt_id=a.id) }}">{{ a.candidate_name or a.email }}</a></td>
+      <td>{{ a.title }}</td>
+      <td>{{ a.status }}</td>
+      <td>{{ a.submitted_at.strftime('%Y-%m-%d %H:%M') if a.submitted_at }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  <p class="muted">Nothing to review.</p>
+{% endif %}
+{% endblock %}

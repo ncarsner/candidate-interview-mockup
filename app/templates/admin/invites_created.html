@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Invitation links{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block content %}
+<h1>Invitation links for {{ exam.title }}</h1>
+<div class="flash flash-error"><strong>Copy any links you need now.</strong> For security, links are stored only as hashes and can't be shown again. If one is lost, use "New link" or "Re-send" on the exam page, which replaces it.</div>
+<p class="muted">Each link works only for the named email address, after the candidate verifies it by signing in. Links expire in {{ days }} days.</p>
+<table class="data">
+  <thead><tr><th>Candidate</th><th>Email</th><th>Link</th><th></th></tr></thead>
+  <tbody>
+  {% for c in created %}
+    <tr>
+      <td>{{ c.name }} <span class="muted">{{ c.email }}</span></td>
+      <td>{% if c.mail_error is none %}sent{% elif c.mail_error %}<span class="danger">failed ({{ c.mail_error }})</span>{% else %}<span class="muted">not sent</span>{% endif %}</td>
+      <td><input class="link-field" readonly value="{{ c.url }}" id="link-{{ loop.index }}"></td>
+      <td><button class="button copy" type="button" data-copy="link-{{ loop.index }}">Copy</button></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p><a href="{{ url_for('admin.exam', exam_id=exam.id) }}">Back to exam</a></p>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/admin.js') }}" defer></script>{% endblock %}

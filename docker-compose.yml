@@ -1,0 +1,64 @@
+# Local / single-host deployment. For production put a TLS-terminating reverse proxy (Caddy, nginx, Traefik) in front and set TRUSTED_PROXIES=1.
+services:
+  db:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_DB: screening
+      POSTGRES_USER: screening
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U screening -d screening"]
+      interval: 5s
+      retries: 10
+    # Not published to the host: only the app container can reach it.
+
+  redis:
+    # Shared rate-limit counters across workers/containers. Holds no candidate data.
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb",
+              "--maxmemory-policy", "allkeys-lru"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  web:
+    build: .
+    env_file: .env
+    environment: &app-env
+      DATABASE_URL: postgresql://screening:${POSTGRES_PASSWORD}@db:5432/screening
+      RATELIMIT_STORAGE_URI: redis://redis:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    command: >
+      sh -c "flask init-db && gunicorn wsgi:app --bind 0.0.0.0:8000 --workers 2 --threads 4
+             --worker-class gthread --access-logfile -"
+
+  maintenance:
+    # Daily: close abandoned attempts and purge candidate data older than RETENTION_DAYS.
+    build: .
+    env_file: .env
+    environment: *app-env
+    depends_on:
+      web:
+        condition: service_started
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    command: >
+      sh -c "while true; do flask purge-candidates; sleep 86400; done"
+
+volumes:
+  pgdata:

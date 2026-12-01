@@ -1,0 +1,35 @@
+{# Candidate-facing answer fields. Expects `kind` and `view` (from render_view). #}
+  {% if kind == 'multiple_choice' %}
+    <fieldset>
+      <legend>{{ 'Select all that apply' if view.multiple else 'Select one' }}</legend>
+      {% for opt in view.options %}
+        <label class="choice">
+          <input type="{{ 'checkbox' if view.multiple else 'radio' }}" name="choice" value="{{ opt.id }}">
+          <span>{{ opt.text }}</span>
+        </label>
+      {% endfor %}
+    </fieldset>
+
+  {% elif kind == 'matching' %}
+    <fieldset>
+      <legend>Match each item on the left with the best answer</legend>
+      <table class="matching">
+        {% for item in view.left %}
+          <tr>
+            <th scope="row"><label for="m-{{ item.id }}">{{ item.text }}</label></th>
+            <td>
+              <select id="m-{{ item.id }}" name="match-{{ item.id }}">
+                <option value="">Choose...</option>
+                {% for r in view.right %}<option value="{{ r.id }}">{{ r.text }}</option>{% endfor %}
+              </select>
+            </td>
+          </tr>
+        {% endfor %}
+      </table>
+    </fieldset>
+
+  {% else %}
+    <label for="answer" class="visually-hidden">Your answer</label>
+    <textarea id="answer" name="answer" rows="10" maxlength="{{ view.max_length }}" spellcheck="true"></textarea>
+    <p class="muted small"><span id="char-count">0</span> / {{ view.max_length }} characters</p>
+  {% endif %}

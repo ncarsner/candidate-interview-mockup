@@ -1,0 +1,9 @@
+.git
+.github
+.venv
+.env
+.env.*
+private
+tests
+**/__pycache__
+*.bank.json

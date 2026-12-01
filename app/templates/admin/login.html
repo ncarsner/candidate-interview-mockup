@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Admin sign-in{% endblock %}
+{% block content %}
+<h1>Hiring team sign-in</h1>
+{% if providers %}
+  <div class="stack">
+    {% for name, label in providers %}
+      <a class="button provider" href="{{ url_for('auth.login', purpose='admin', provider=name) }}">Continue with {{ label }}</a>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="flash flash-error">No admin identity provider is configured. Set OIDC_* or GOOGLE_* variables (see README).</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit exam' if exam.id else 'New exam' }}{% endblock %}
+{% block content %}
+<h1>{{ 'Edit exam' if exam.id else 'New exam' }}</h1>
+<form method="post" class="form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Title <input name="title" value="{{ exam.title or '' }}" required maxlength="200"></label>
+  <label>Role
+    <select name="role_id" required>
+      <option value="">Choose a role...</option>
+      {% for r in roles %}<option value="{{ r.id }}" {{ 'selected' if r.id == exam.role_id }}>{{ r.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Instructions shown to candidates
+    <textarea name="instructions" rows="5" maxlength="10000">{{ exam.instructions or '' }}</textarea>
+  </label>
+  <div class="grid-3">
+    <label>Questions drawn <input type="number" name="question_count" min="1" max="200" value="{{ exam.question_count or 10 }}" required></label>
+    <label>Total time (minutes) <input type="number" name="time_limit_minutes" min="1" max="600" value="{{ exam.time_limit_minutes or 30 }}" required></label>
+    <label>Default seconds per question <input type="number" name="default_question_seconds" min="10" max="7200" value="{{ exam.default_question_seconds or '' }}" placeholder="none"></label>
+  </div>
+  <p class="muted small">A question's own <code>time_limit_seconds</code> overrides the default. Every question is also capped by the remaining exam time.</p>
+  <fieldset>
+    <legend>Filters (optional; blank means any)</legend>
+    <label>Levels, comma-separated <input name="levels" value="{{ (exam.levels or [])|join(', ') }}" placeholder="Entry-Level, Junior"></label>
+    <label>Categories, comma-separated <input name="categories" value="{{ (exam.categories or [])|join(', ') }}" placeholder="SQL, Python"></label>
+    <div class="row">
+      {% for k in kinds %}
+        <label class="choice"><input type="checkbox" name="kinds" value="{{ k }}" {{ 'checked' if k in (exam.kinds or []) }}> {{ k.replace('_', ' ') }}</label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  <label class="choice"><input type="checkbox" name="active" {{ 'checked' if exam.active }}> Active (candidates can start)</label>
+  <button class="button primary">Save exam</button>
+</form>
+{% endblock %}

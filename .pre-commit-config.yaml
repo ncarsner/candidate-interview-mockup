@@ -1,0 +1,77 @@
+# Install once:  uv run pre-commit install --install-hooks -t pre-commit -t pre-push
+# Run on demand: uv run pre-commit run --all-files
+#
+# ruff, ty and pytest run through `uv run --frozen`, so they use exactly the versions pinned in uv.lock (the same ones CI and your editor use).
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=500]
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/uv-pre-commit
+    rev: 0.13.10
+    hooks:
+      - id: uv-lock  # keep uv.lock in sync with pyproject.toml
+
+  - repo: local
+    hooks:
+      # This repository is public: real question banks contain answer keys.
+      # .gitignore covers these paths, but `git add -f` bypasses it; this doesn't.
+      - id: forbid-question-banks
+        name: forbid committing question banks (answer keys)
+        language: fail
+        entry: "Real question banks must not be committed (public repo). Keep them out of git; see docs/question-format.md."
+        files: '^(private/|data/(?!sample_questions\.json$)).*|\.bank\.json$'
+
+      - id: forbid-env-files
+        name: forbid committing .env files
+        language: fail
+        entry: ".env files hold secrets. Commit .env.example instead."
+        files: '(^|/)\.env(\.(?!example$)[^/]*)?$'
+
+      - id: forbid-assistant-files
+        name: forbid committing AI assistant instruction files
+        language: fail
+        entry: "AI assistant instruction and memory files are local-only and must not be committed to this public repository."
+        files: '(^|/)(AGENTS\.md|CLAUDE(\.local)?\.md|GEMINI\.md|\.cursorrules|\.windsurfrules|\.aider[^/]*)$|^(\.claude|\.cursor)/|^\.github/(copilot-instructions\.md|instructions/)'
+
+      - id: ruff-check
+        name: ruff check
+        language: system
+        entry: uv run --frozen ruff check --fix --force-exclude
+        types_or: [python, pyi]
+        require_serial: true
+
+      - id: ruff-format
+        name: ruff format
+        language: system
+        entry: uv run --frozen ruff format --force-exclude
+        types_or: [python, pyi]
+        require_serial: true
+
+      - id: ty
+        name: ty check
+        language: system
+        entry: uv run --frozen ty check
+        types: [python]
+        pass_filenames: false
+
+      # Unit tests always run; database tests run too when TEST_DATABASE_URL is set.
+      - id: pytest
+        name: pytest
+        language: system
+        entry: uv run --frozen pytest -q
+        types: [python]
+        pass_filenames: false
+        stages: [pre-push]

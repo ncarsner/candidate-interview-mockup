@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Preview · {{ q.external_id }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('admin.edit_question', qid=q.id) }}">← Edit question</a></p>
+<div class="flash">Candidate preview. Options are reshuffled on every load, and nothing you enter here is saved.</div>
+<div class="card">
+  <p class="meta muted">{{ q.category }} · {{ q.points|float|round(2) }} pt{{ '' if q.points == 1 else 's' }}
+    {% if q.time_limit_seconds %} · {{ q.time_limit_seconds }}s limit{% endif %}</p>
+  <div class="prompt">{{ q.prompt }}</div>
+  {% with kind = q.kind %}{% include "_question_fields.html" %}{% endwith %}
+</div>
+{% endblock %}

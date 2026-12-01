@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Review · {{ att.candidate_name or att.email }}{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('admin.exam', exam_id=att.exam_id) }}">← {{ att.title }}</a></p>
+<h1>{{ att.candidate_name or att.email }}</h1>
+<dl class="facts">
+  <dt>Email</dt><dd>{{ att.email }} (verified via {{ att.identity_provider or '—' }})</dd>
+  <dt>Status</dt><dd>{{ att.status }}{% if att.reviewed_at %}, reviewed by {{ att.reviewed_by }}{% endif %}</dd>
+  <dt>Started</dt><dd>{{ att.started_at.strftime('%Y-%m-%d %H:%M:%S') }}</dd>
+  <dt>Submitted</dt><dd>{{ att.submitted_at.strftime('%Y-%m-%d %H:%M:%S') if att.submitted_at else '—' }}</dd>
+  <dt>Score</dt><dd><strong>{{ total|float|round(2) }} / {{ att.max_score|float|round(2) }}</strong>{% if pending %} · {{ pending }} awaiting manual grading{% endif %}</dd>
+  <dt>Integrity signals</dt><dd>{{ flags }} (tab switches / pastes; informational only)</dd>
+</dl>
+
+{% if att.status == 'in_progress' %}
+  <div class="flash flash-error">This attempt is still in progress. Grading opens once it's submitted or expires.</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('admin.grade', attempt_id=att.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% for it in items %}
+  <section class="card review">
+    <header class="heading-row">
+      <h3>Q{{ it.position }} · {{ it.kind.replace('_', ' ') }} <span class="muted small">{{ it.external_id }} · {{ it.category }} · {{ it.level }}</span></h3>
+      <span class="muted small">
+        {% if it.timed_out and not it.answered_at %}timed out / unanswered{% elif it.seconds_taken is not none %}{{ it.seconds_taken }}s{% endif %}
+        {% if it.time_limit_seconds %} (limit {{ it.time_limit_seconds }}s){% endif %}
+      </span>
+    </header>
+    <div class="prompt">{{ it.prompt }}</div>
+
+    {% if it.kind == 'multiple_choice' %}
+      <ul class="options">
+        {% for o in it.view.options %}
+          <li class="{{ 'correct' if o.correct }} {{ 'chosen' if o.chosen }}">{{ o.text }}{% if o.correct %} ✓{% endif %}{% if o.chosen %} ← chosen{% endif %}</li>
+        {% endfor %}
+      </ul>
+    {% elif it.kind == 'matching' %}
+      <table class="data">
+        <thead><tr><th>Item</th><th>Expected</th><th>Given</th></tr></thead>
+        {% for p in it.view.pairs %}
+          <tr class="{{ 'ok' if p.ok else 'bad' }}"><td>{{ p.left }}</td><td>{{ p.expected }}</td><td>{{ p.given }}</td></tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <div class="answer">{{ it.view.text or '(no answer)' }}</div>
+      {% if it.view.rubric %}<details><summary>Rubric</summary><div class="rubric">{{ it.view.rubric }}</div></details>{% endif %}
+    {% endif %}
+
+    <div class="grade row">
+      <label>Score (auto: {{ it.auto_score|float|round(2) if it.auto_score is not none else '—' }}) / {{ it.points|float|round(2) }}
+        <input type="number" step="0.01" min="0" max="{{ it.points }}" name="score-{{ it.position }}"
+               value="{{ it.manual_score if it.manual_score is not none else '' }}" placeholder="{{ 'override' if it.auto_score is not none else 'required' }}">
+      </label>
+      <label class="grow">Note <input name="note-{{ it.position }}" value="{{ it.reviewer_note }}" maxlength="2000"></label>
+    </div>
+  </section>
+  {% endfor %}
+  {% if att.status != 'in_progress' %}
+  <div class="row">
+    <label class="choice"><input type="checkbox" name="finalize" {{ 'checked' if att.reviewed_at }}> Mark review complete</label>
+    <button class="button primary">Save grades</button>
+  </div>
+  {% endif %}
+</form>
+
+<details class="card">
+  <summary>Activity log ({{ events|length }})</summary>
+  <table class="data">
+    {% for ev in events %}
+      <tr><td>{{ ev.created_at.strftime('%H:%M:%S') }}</td><td>{{ ev.event }}</td><td><code>{{ ev.detail|tojson }}</code></td></tr>
+    {% endfor %}
+  </table>
+</details>
+{% endblock %}
