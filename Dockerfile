@@ -34,6 +34,6 @@ RUN useradd --system --uid 10001 --no-create-home appuser
 USER appuser
 
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"
-CMD ["gunicorn", "wsgi:app", "--bind", "0.0.0.0:8000", "--workers", "2", "--threads", "4", \
-     "--worker-class", "gthread", "--access-logfile", "-", "--no-control-socket"]
+HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PORT', '8000') + '/healthz')"
+# Hosting platforms such as Heroku and Render assign the listening port through $PORT; 8000 is the default elsewhere. exec keeps gunicorn as PID 1 so it receives stop signals.
+CMD ["sh", "-c", "exec gunicorn wsgi:app --bind 0.0.0.0:${PORT:-8000} --workers 2 --threads 4 --worker-class gthread --access-logfile - --no-control-socket"]

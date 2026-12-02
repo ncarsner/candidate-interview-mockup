@@ -46,6 +46,12 @@ repos:
         entry: "AI assistant instruction and memory files are local-only and must not be committed to this public repository."
         files: '(^|/)(AGENTS\.md|CLAUDE(\.local)?\.md|GEMINI\.md|\.cursorrules|\.windsurfrules|\.aider[^/]*)$|^(\.claude|\.cursor)/|^\.github/(copilot-instructions\.md|instructions/)'
 
+      - id: forbid-local-docs
+        name: forbid committing local-only documents
+        language: fail
+        entry: "Files named _*.md are local-only documents, such as deployment notes, and must not be committed."
+        files: '(^|/)_[^/]*\.md$'
+
       - id: ruff-check
         name: ruff check
         language: system

@@ -32,6 +32,8 @@ services:
     environment: &app-env
       DATABASE_URL: postgresql://screening:${POSTGRES_PASSWORD}@db:5432/screening
       RATELIMIT_STORAGE_URI: redis://redis:6379/0
+      # The web command binds 8000; pinning PORT keeps the image healthcheck on the same port even if .env sets PORT.
+      PORT: "8000"
     depends_on:
       db:
         condition: service_healthy
