@@ -4,7 +4,6 @@ import json
 import logging
 
 import click
-from dotenv import load_dotenv
 from flask import Blueprint, Flask, render_template, session
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -32,7 +31,6 @@ def healthz():
 
 
 def create_app(overrides=None):
-    load_dotenv()
     app = Flask(__name__)
     app.config.from_object(Config)
     if overrides:
