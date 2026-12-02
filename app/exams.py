@@ -3,6 +3,7 @@
 Questions are served one at a time, in order, with no going back. Serving a question stamps `served_at` and a per-question deadline (capped by the exam deadline). Answers arriving after deadline + grace are discarded. The browser countdown is a convenience only; it is never trusted.
 """
 
+import random
 from datetime import timedelta
 
 from flask import current_app
@@ -16,31 +17,100 @@ class ExamUnavailable(Exception):
     pass
 
 
-def available_question_count(cur, exam):
-    cur.execute(_SELECT_POOL.replace("{cols}", "count(*) AS n").replace("{tail}", ""), _pool_params(exam))
-    return cur.fetchone()["n"]
+ORDERINGS = ("grouped", "shuffled")
+_rng = random.SystemRandom()
 
 
-_SELECT_POOL = (
-    "SELECT {cols} FROM questions q "
-    "JOIN question_roles qr ON qr.question_id = q.id "
-    "WHERE qr.role_id = %s AND q.active "
-    "AND (cardinality(%s::text[]) = 0 OR q.level = ANY(%s::text[])) "
-    "AND (cardinality(%s::text[]) = 0 OR q.category = ANY(%s::text[])) "
-    "AND (cardinality(%s::text[]) = 0 OR q.kind = ANY(%s::text[])) {tail}"
-)
-
-
-def _pool_params(exam):
-    return (
-        exam["role_id"],
-        exam["levels"],
-        exam["levels"],
-        exam["categories"],
-        exam["categories"],
-        exam["kinds"],
-        exam["kinds"],
+def load_blueprint(cur, blueprint_id):
+    """Return a blueprint version with its allocations, or None."""
+    cur.execute("SELECT * FROM blueprint_versions WHERE id = %s", (blueprint_id,))
+    blueprint = cur.fetchone()
+    if blueprint is None:
+        return None
+    cur.execute(
+        "SELECT position, area_ids, kinds, levels, count FROM blueprint_allocations "
+        "WHERE blueprint_id = %s ORDER BY position",
+        (blueprint_id,),
     )
+    blueprint["allocations"] = cur.fetchall()
+    return blueprint
+
+
+def _role_pool(cur, role_id):
+    cur.execute(
+        "SELECT q.id, q.area_id, q.kind, q.level FROM questions q "
+        "JOIN question_roles qr ON qr.question_id = q.id WHERE qr.role_id = %s AND q.active ORDER BY q.id",
+        (role_id,),
+    )
+    return cur.fetchall()
+
+
+def _matches(allocation, q):
+    return (
+        (not allocation["area_ids"] or q["area_id"] in allocation["area_ids"])
+        and (not allocation["kinds"] or q["kind"] in allocation["kinds"])
+        and (not allocation["levels"] or q["level"] in allocation["levels"])
+    )
+
+
+def _assign(allocations, candidates):
+    """Assign a distinct question to every allocation slot, or return None if that is impossible.
+
+    Allocations may overlap (for example "any SQL question" and "any matching question"), so a greedy draw can fail where a valid draw exists. This is bipartite matching (Kuhn's augmenting paths) between slots and questions. Candidate lists are tried in their given order, so shuffled lists give a random draw; for non-overlapping allocations the draw is uniform.
+    """
+    slots = [i for i, a in enumerate(allocations) for _ in range(a["count"])]
+    owner = {}
+
+    def place(slot, seen):
+        for qid in candidates[slots[slot]]:
+            if qid in seen:
+                continue
+            seen.add(qid)
+            if qid not in owner or place(owner[qid], seen):
+                owner[qid] = slot
+                return True
+        return False
+
+    for slot in range(len(slots)):
+        if not place(slot, set()):
+            return None
+    return sorted(((slots[slot], qid) for qid, slot in owner.items()), key=lambda pair: pair[0])
+
+
+def check_blueprint(cur, role_id, allocations):
+    """Report pool sufficiency: (available count per allocation, whether every allocation can be filled at once)."""
+    pool = _role_pool(cur, role_id)
+    candidates = [[q["id"] for q in pool if _matches(a, q)] for a in allocations]
+    return [len(c) for c in candidates], bool(allocations) and _assign(allocations, candidates) is not None
+
+
+def draw_questions(cur, role_id, blueprint):
+    """Draw an attempt's questions from a blueprint. Returns [(allocation position, question id)] in presentation order.
+
+    Raises ExamUnavailable when the active pool can no longer satisfy every allocation exactly.
+    """
+    allocations = blueprint["allocations"]
+    pool = _role_pool(cur, role_id)
+    candidates = []
+    for a in allocations:
+        ids = [q["id"] for q in pool if _matches(a, q)]
+        _rng.shuffle(ids)
+        candidates.append(ids)
+    assigned = _assign(allocations, candidates) if allocations else None
+    if assigned is None:
+        raise ExamUnavailable("This exam can't be started right now. Please contact the hiring team.")
+    drawn = [(allocations[i]["position"], qid) for i, qid in assigned]
+    if blueprint["ordering"] == "shuffled":
+        _rng.shuffle(drawn)
+    else:  # grouped: allocations in blueprint order, random within each
+        groups = {}
+        for position, qid in drawn:
+            groups.setdefault(position, []).append(qid)
+        drawn = []
+        for position in sorted(groups):
+            _rng.shuffle(groups[position])
+            drawn.extend((position, qid) for qid in groups[position])
+    return drawn
 
 
 def start_attempt(cur, invite, exam, actor):
@@ -50,31 +120,39 @@ def start_attempt(cur, invite, exam, actor):
     if existing:
         return existing
 
+    blueprint = load_blueprint(cur, exam["blueprint_id"]) if exam.get("blueprint_id") else None
+    if blueprint is None:
+        raise ExamUnavailable("This exam can't be started right now. Please contact the hiring team.")
+    drawn = draw_questions(cur, exam["role_id"], blueprint)
     cur.execute(
-        _SELECT_POOL.replace(
-            "{cols}", "q.id, q.kind, q.prompt, q.payload, q.answer_key, q.points, q.time_limit_seconds"
-        ).replace("{tail}", "ORDER BY random() LIMIT %s"),
-        (*_pool_params(exam), exam["question_count"]),
+        "SELECT q.id, q.kind, q.prompt, q.payload, q.answer_key, q.points, q.time_limit_seconds, "
+        "q.area_id, a.name AS area_name FROM questions q JOIN areas a ON a.id = q.area_id WHERE q.id = ANY(%s)",
+        ([qid for _, qid in drawn],),
     )
-    drawn = cur.fetchall()
-    if not drawn:
-        raise ExamUnavailable("No questions are available for this exam.")
+    rows = {q["id"]: q for q in cur.fetchall()}
 
     cur.execute(
-        "INSERT INTO attempts (invite_id, exam_id, deadline_at, max_score) "
-        "VALUES (%s, %s, now() + %s, %s) ON CONFLICT (invite_id) DO NOTHING RETURNING *",
-        (invite["id"], exam["id"], timedelta(minutes=exam["time_limit_minutes"]), sum(q["points"] for q in drawn)),
+        "INSERT INTO attempts (invite_id, exam_id, blueprint_id, deadline_at, max_score) "
+        "VALUES (%s, %s, %s, now() + %s, %s) ON CONFLICT (invite_id) DO NOTHING RETURNING *",
+        (
+            invite["id"],
+            exam["id"],
+            blueprint["id"],
+            timedelta(minutes=exam["time_limit_minutes"]),
+            sum(rows[qid]["points"] for _, qid in drawn),
+        ),
     )
     attempt = cur.fetchone()
     if attempt is None:  # a concurrent request created it first
         cur.execute("SELECT * FROM attempts WHERE invite_id = %s", (invite["id"],))
         return cur.fetchone()
 
-    for position, q in enumerate(drawn, 1):
+    for position, (allocation, qid) in enumerate(drawn, 1):
+        q = rows[qid]
         cur.execute(
             "INSERT INTO attempt_questions (attempt_id, position, question_id, kind, prompt, payload, "
-            "answer_key, points, time_limit_seconds, presentation) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "answer_key, points, time_limit_seconds, presentation, area_id, area_name, allocation) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 attempt["id"],
                 position,
@@ -86,9 +164,18 @@ def start_attempt(cur, invite, exam, actor):
                 q["points"],
                 q["time_limit_seconds"] or exam["default_question_seconds"],
                 Json(build_presentation(q["kind"], q["payload"])),
+                q["area_id"],
+                q["area_name"],
+                allocation,
             ),
         )
-    audit(cur, actor, "attempt_started", attempt["id"], {"questions": len(drawn)})
+    audit(
+        cur,
+        actor,
+        "attempt_started",
+        attempt["id"],
+        {"questions": len(drawn), "blueprint_version": blueprint["version"]},
+    )
     return attempt
 
 
@@ -137,9 +224,7 @@ def current_question(cur, attempt_id, actor):
 
     while True:
         cur.execute(
-            "SELECT aq.*, q.category "
-            "FROM attempt_questions aq JOIN questions q ON q.id = aq.question_id "
-            "WHERE aq.attempt_id = %s AND aq.answered_at IS NULL AND NOT aq.timed_out "
+            "SELECT aq.* FROM attempt_questions aq WHERE aq.attempt_id = %s AND aq.answered_at IS NULL AND NOT aq.timed_out "
             "ORDER BY aq.position LIMIT 1",
             (attempt_id,),
         )

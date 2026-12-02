@@ -1,4 +1,30 @@
 {
+  "areas": [
+    {
+      "slug": "sql",
+      "name": "SQL"
+    },
+    {
+      "slug": "python",
+      "name": "Python"
+    },
+    {
+      "slug": "web",
+      "name": "Web"
+    },
+    {
+      "slug": "pandas",
+      "name": "Pandas"
+    },
+    {
+      "slug": "data-quality",
+      "name": "Data Quality"
+    },
+    {
+      "slug": "communication",
+      "name": "Communication"
+    }
+  ],
   "roles": [
     {
       "slug": "sample-analyst",
@@ -15,7 +41,7 @@
     {
       "id": "sample-sql-mc-001",
       "kind": "multiple_choice",
-      "category": "SQL",
+      "area": "sql",
       "level": "Entry-Level",
       "roles": [
         "sample-analyst",
@@ -36,7 +62,7 @@
     {
       "id": "sample-sql-mc-002",
       "kind": "multiple_choice",
-      "category": "SQL",
+      "area": "sql",
       "level": "Junior",
       "roles": [
         "sample-analyst",
@@ -62,7 +88,7 @@
     {
       "id": "sample-python-mc-001",
       "kind": "multiple_choice",
-      "category": "Python",
+      "area": "python",
       "level": "Entry-Level",
       "roles": [
         "sample-analyst",
@@ -83,7 +109,7 @@
     {
       "id": "sample-http-mc-001",
       "kind": "multiple_choice",
-      "category": "Web",
+      "area": "web",
       "level": "Junior",
       "roles": [
         "sample-developer"
@@ -103,7 +129,7 @@
     {
       "id": "sample-pandas-match-001",
       "kind": "matching",
-      "category": "Pandas",
+      "area": "pandas",
       "level": "Junior",
       "roles": [
         "sample-analyst"
@@ -132,7 +158,7 @@
     {
       "id": "sample-short-001",
       "kind": "short_answer",
-      "category": "Data Quality",
+      "area": "data-quality",
       "level": "Entry-Level",
       "roles": [
         "sample-analyst",
@@ -147,7 +173,7 @@
     {
       "id": "sample-short-002",
       "kind": "short_answer",
-      "category": "Communication",
+      "area": "communication",
       "level": "Any",
       "roles": [
         "sample-analyst"
@@ -161,7 +187,7 @@
     {
       "id": "sample-short-003",
       "kind": "short_answer",
-      "category": "Web",
+      "area": "web",
       "level": "Junior",
       "roles": [
         "sample-developer"

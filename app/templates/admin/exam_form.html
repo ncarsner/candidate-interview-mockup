@@ -15,20 +15,39 @@
     <textarea name="instructions" rows="5" maxlength="10000">{{ exam.instructions or '' }}</textarea>
   </label>
   <div class="grid-3">
-    <label>Questions drawn <input type="number" name="question_count" min="1" max="200" value="{{ exam.question_count or 10 }}" required></label>
     <label>Total time (minutes) <input type="number" name="time_limit_minutes" min="1" max="600" value="{{ exam.time_limit_minutes or 30 }}" required></label>
     <label>Default seconds per question <input type="number" name="default_question_seconds" min="10" max="7200" value="{{ exam.default_question_seconds or '' }}" placeholder="none"></label>
+    <label>Question order
+      <select name="ordering">
+        {% for o in orderings %}<option value="{{ o }}" {{ 'selected' if o == exam.ordering }}>{{ 'Grouped by allocation' if o == 'grouped' else 'Shuffled' }}</option>{% endfor %}
+      </select>
+    </label>
   </div>
   <p class="muted small">A question's own <code>time_limit_seconds</code> overrides the default. Every question is also capped by the remaining exam time.</p>
   <fieldset>
-    <legend>Filters (optional; blank means any)</legend>
-    <label>Levels, comma-separated <input name="levels" value="{{ (exam.levels or [])|join(', ') }}" placeholder="Entry-Level, Junior"></label>
-    <label>Categories, comma-separated <input name="categories" value="{{ (exam.categories or [])|join(', ') }}" placeholder="SQL, Python"></label>
-    <div class="row">
-      {% for k in kinds %}
-        <label class="choice"><input type="checkbox" name="kinds" value="{{ k }}" {{ 'checked' if k in (exam.kinds or []) }}> {{ k.replace('_', ' ') }}</label>
+    <legend>Blueprint</legend>
+    <p class="muted small">Each allocation draws exactly its count of distinct active questions for the role. Blank areas, types or levels mean any. Rows without a count are ignored; save to get more empty rows. Changing the blueprint creates a new version; attempts already started keep theirs.</p>
+    <table class="data allocations">
+      <thead><tr><th>#</th><th>Areas</th><th>Types</th><th>Levels (comma-separated)</th><th>Count</th>{% if rows[0].available is defined %}<th>Available</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for a in rows %}{% set i = loop.index0 %}
+        <tr>
+          <td>{{ loop.index }}</td>
+          <td>
+            <select name="a{{ i }}_areas" multiple size="3" aria-label="Areas for allocation {{ loop.index }}">
+              {% for ar in areas %}<option value="{{ ar.id }}" {{ 'selected' if ar.id in a.area_ids }}>{{ ar.name }}</option>{% endfor %}
+            </select>
+          </td>
+          <td>
+            {% for k in kinds %}<label class="choice"><input type="checkbox" name="a{{ i }}_kinds" value="{{ k }}" {{ 'checked' if k in a.kinds }}> {{ k.replace('_', ' ') }}</label>{% endfor %}
+          </td>
+          <td><input name="a{{ i }}_levels" value="{{ a.levels|join(', ') }}" placeholder="any" aria-label="Levels for allocation {{ loop.index }}"></td>
+          <td><input type="number" name="a{{ i }}_count" min="1" max="200" value="{{ a.count or '' }}" aria-label="Count for allocation {{ loop.index }}"></td>
+          {% if rows[0].available is defined %}<td>{% if a.available is defined %}<span class="{{ 'warn' if a.available < a.count }}">{{ a.available }}</span>{% endif %}</td>{% endif %}
+        </tr>
       {% endfor %}
-    </div>
+      </tbody>
+    </table>
   </fieldset>
   <label class="choice"><input type="checkbox" name="active" {{ 'checked' if exam.active }}> Active (candidates can start)</label>
   <button class="button primary">Save exam</button>

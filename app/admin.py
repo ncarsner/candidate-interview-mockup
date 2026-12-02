@@ -23,7 +23,7 @@ from flask import (
 
 from .auth import enabled_providers, is_admin_email
 from .db import audit, cursor
-from .exams import available_question_count, expire_overdue
+from .exams import ORDERINGS, check_blueprint, expire_overdue, load_blueprint
 from .mailer import clean, invite_message, mail_enabled, send
 from .questions import (
     KINDS,
@@ -40,6 +40,7 @@ from .security import admin_required, hash_token, new_token
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 
+AREA_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 EMAIL_RE = re.compile(r"^[^@\s,;<>]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}$")
 
 
@@ -107,13 +108,13 @@ def questions():
         cur.execute("SELECT * FROM roles ORDER BY name")
         roles = cur.fetchall()
         cur.execute(
-            "SELECT q.id, q.external_id, q.kind, q.prompt, q.category, q.level, q.points, "
+            "SELECT q.id, q.external_id, q.kind, q.prompt, ar.name AS area_name, q.level, q.points, "
             "q.time_limit_seconds, q.active, "
-            "array_agg(r.slug ORDER BY r.slug) AS roles FROM questions q "
+            "array_agg(r.slug ORDER BY r.slug) AS roles FROM questions q JOIN areas ar ON ar.id = q.area_id "
             "LEFT JOIN question_roles qr ON qr.question_id = q.id LEFT JOIN roles r ON r.id = qr.role_id "
             "WHERE (%s = '' OR q.kind = %s) "
-            "GROUP BY q.id HAVING (%s = '' OR %s = ANY(array_agg(r.slug))) "
-            "ORDER BY q.category, q.level, q.external_id LIMIT 500",
+            "GROUP BY q.id, ar.name HAVING (%s = '' OR %s = ANY(array_agg(r.slug))) "
+            "ORDER BY ar.name, q.level, q.external_id LIMIT 500",
             (kind, kind, role, role),
         )
         rows = cur.fetchall()
@@ -129,9 +130,9 @@ def import_questions():
         return redirect(url_for("admin.questions"))
     try:
         data = json.loads(upload.read().decode("utf-8"))
-        roles, qs = normalize_bank(data)
+        bank = normalize_bank(data)
         with cursor() as cur:
-            counts = upsert_bank(cur, roles, qs)
+            counts = upsert_bank(cur, *bank)
             audit(cur, g.admin_email, "questions_imported", detail=counts)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         flash(f"Not valid UTF-8 JSON: {exc}", "error")
@@ -141,7 +142,7 @@ def import_questions():
         if len(exc.errors) > 25:
             flash(f"...and {len(exc.errors) - 25} more problems.", "error")
     else:
-        flash(f"Imported {counts['questions']} questions and {counts['roles']} roles.", "ok")
+        flash(f"Imported {counts['questions']} questions, {counts['roles']} roles and {counts['areas']} areas.", "ok")
     return redirect(url_for("admin.questions"))
 
 
@@ -152,9 +153,14 @@ def edit_question(qid=None):
     with cursor() as cur:
         cur.execute("SELECT * FROM roles ORDER BY name")
         roles = cur.fetchall()
+        cur.execute("SELECT slug, name FROM areas ORDER BY name")
+        areas = cur.fetchall()
         existing, used = None, 0
         if qid:
-            cur.execute("SELECT * FROM questions WHERE id = %s", (qid,))
+            cur.execute(
+                "SELECT q.*, a.slug AS area_slug FROM questions q JOIN areas a ON a.id = q.area_id WHERE q.id = %s",
+                (qid,),
+            )
             existing = cur.fetchone() or abort(404)
             cur.execute(
                 "SELECT array_agg(r.slug) AS slugs FROM question_roles qr JOIN roles r ON r.id = qr.role_id "
@@ -171,7 +177,9 @@ def edit_question(qid=None):
             else:
                 kind = request.args.get("kind")
                 form = {"kind": kind if kind in KINDS else "multiple_choice", "roles": [], "points": "1"}
-            return render_template("admin/question_form.html", form=form, roles=roles, kinds=KINDS, qid=qid, used=used)
+            return render_template(
+                "admin/question_form.html", form=form, roles=roles, areas=areas, kinds=KINDS, qid=qid, used=used
+            )
 
         kind = existing["kind"] if existing else request.form.get("kind")
         if kind not in KINDS:
@@ -183,23 +191,26 @@ def edit_question(qid=None):
             cur.execute("SELECT 1 FROM questions WHERE external_id = %s", (data["id"],))
             if cur.fetchone():
                 flash(f"A question with id '{data['id']}' already exists.", "error")
-                return _rerender_question(request.form, kind, roles, qid, used)
+                return _rerender_question(request.form, kind, roles, areas, qid, used)
         try:
-            _, questions = normalize_bank({"questions": [data]})
+            _, questions, _ = normalize_bank({"questions": [data]})
             upsert_bank(cur, [], questions)
         except ImportErrorList as exc:
             for err in exc.errors:
                 flash(err.split(": ", 1)[-1], "error")
-            return _rerender_question(request.form, kind, roles, qid, used)
+            return _rerender_question(request.form, kind, roles, areas, qid, used)
         audit(cur, g.admin_email, "question_saved", detail={"external_id": data["id"]})
     flash("Question saved." + (" Past attempts keep the version they were given." if used else ""), "ok")
     return redirect(url_for("admin.questions"))
 
 
-def _rerender_question(form, kind, roles, qid, used):
+def _rerender_question(form, kind, roles, areas, qid, used):
     values = {k: form.get(k, "") for k in form}
     values.update(kind=kind, roles=form.getlist("roles"), multiple=form.get("multiple") == "on")
-    return render_template("admin/question_form.html", form=values, roles=roles, kinds=KINDS, qid=qid, used=used), 400
+    page = render_template(
+        "admin/question_form.html", form=values, roles=roles, areas=areas, kinds=KINDS, qid=qid, used=used
+    )
+    return page, 400
 
 
 @bp.route("/questions/<int:qid>/preview")
@@ -207,7 +218,9 @@ def _rerender_question(form, kind, roles, qid, used):
 def preview_question(qid):
     """Show a question exactly as a candidate would see it (shuffled), without timing."""
     with cursor() as cur:
-        cur.execute("SELECT * FROM questions WHERE id = %s", (qid,))
+        cur.execute(
+            "SELECT q.*, a.name AS area_name FROM questions q JOIN areas a ON a.id = q.area_id WHERE q.id = %s", (qid,)
+        )
         q = cur.fetchone() or abort(404)
     view = render_view(q["kind"], q["payload"], build_presentation(q["kind"], q["payload"]))
     return render_template("admin/question_preview.html", q=q, view=view)
@@ -232,31 +245,101 @@ def _same_origin(url):
 # --- Exams -------------------------------------------------------------------
 
 
+MAX_ALLOCATIONS = 30
+
+
 def _exam_from_form(form, errors):
     exam = {
         "title": (form.get("title") or "").strip()[:200],
         "role_id": _int(form.get("role_id"), 1, 2**31 - 1),
         "instructions": (form.get("instructions") or "").strip()[:10000],
-        "question_count": _int(form.get("question_count"), 1, 200),
         "time_limit_minutes": _int(form.get("time_limit_minutes"), 1, 600),
         "default_question_seconds": _int(form.get("default_question_seconds"), 10, 7200),
-        "levels": _csv_list(form.get("levels")),
-        "categories": _csv_list(form.get("categories")),
-        "kinds": [k for k in form.getlist("kinds") if k in KINDS],
+        "ordering": form.get("ordering") if form.get("ordering") in ORDERINGS else "grouped",
         "active": form.get("active") == "on",
     }
     if not exam["title"]:
         errors.append("Title is required.")
-    for field, label in (
-        ("role_id", "Role"),
-        ("question_count", "Question count (1-200)"),
-        ("time_limit_minutes", "Time limit (1-600 minutes)"),
-    ):
+    for field, label in (("role_id", "Role"), ("time_limit_minutes", "Time limit (1-600 minutes)")):
         if exam[field] is None:
             errors.append(f"{label} is required.")
     if form.get("default_question_seconds") and exam["default_question_seconds"] is None:
         errors.append("Per-question time must be 10-7200 seconds, or blank for none.")
+    exam["allocations"] = _allocations_from_form(form, errors)
+    exam["question_count"] = sum(a["count"] for a in exam["allocations"])
+    if not exam["allocations"]:
+        errors.append("Add at least one allocation with a question count.")
+    elif exam["question_count"] > 200:
+        errors.append("An exam can draw at most 200 questions in total.")
     return exam
+
+
+def _allocations_from_form(form, errors):
+    """Rows are a{i}_areas (area ids), a{i}_kinds, a{i}_levels (comma-separated) and a{i}_count. Rows without a count are ignored."""
+    allocations = []
+    for i in range(MAX_ALLOCATIONS):
+        raw = (form.get(f"a{i}_count") or "").strip()
+        if not raw:
+            continue
+        count = _int(raw, 1, 200)
+        if count is None:
+            errors.append(f"Allocation {len(allocations) + 1}: count must be 1-200.")
+            continue
+        allocations.append(
+            {
+                "position": len(allocations) + 1,
+                "area_ids": sorted({n for v in form.getlist(f"a{i}_areas") if (n := _int(v, 1, 2**31 - 1))}),
+                "kinds": [k for k in KINDS if k in form.getlist(f"a{i}_kinds")],
+                "levels": _csv_list(form.get(f"a{i}_levels")),
+                "count": count,
+            }
+        )
+    return allocations
+
+
+def _same_blueprint(blueprint, ordering, allocations):
+    if blueprint is None or blueprint["ordering"] != ordering:
+        return False
+    fields = ("area_ids", "kinds", "levels", "count")
+    return [tuple(a[f] for f in fields) for a in blueprint["allocations"]] == [
+        tuple(a[f] for f in fields) for a in allocations
+    ]
+
+
+def _save_blueprint(cur, exam_id, current, ordering, allocations):
+    """Create a new blueprint version unless the composition is unchanged. Returns the version id."""
+    if _same_blueprint(current, ordering, allocations):
+        return current["id"]
+    cur.execute(
+        "INSERT INTO blueprint_versions (exam_id, version, ordering, created_by) "
+        "SELECT %s, coalesce(max(version), 0) + 1, %s, %s FROM blueprint_versions WHERE exam_id = %s RETURNING id",
+        (exam_id, ordering, g.admin_email, exam_id),
+    )
+    blueprint_id = cur.fetchone()["id"]
+    for a in allocations:
+        cur.execute(
+            "INSERT INTO blueprint_allocations (blueprint_id, position, area_ids, kinds, levels, count) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (blueprint_id, a["position"], a["area_ids"], a["kinds"], a["levels"], a["count"]),
+        )
+    cur.execute("UPDATE exams SET blueprint_id = %s WHERE id = %s", (blueprint_id, exam_id))
+    return blueprint_id
+
+
+def _exam_form(exam, roles, areas, status=200):
+    allocations = list(exam.get("allocations") or [])
+    blank = {"area_ids": [], "kinds": [], "levels": [], "count": None}
+    rows = (allocations + [blank] * 3)[: max(len(allocations) + 3, 4)][:MAX_ALLOCATIONS]
+    page = render_template(
+        "admin/exam_form.html", exam=exam, rows=rows, roles=roles, areas=areas, kinds=KINDS, orderings=ORDERINGS
+    )
+    return page, status
+
+
+def _allocation_report(cur, role_id, allocations):
+    """Per-allocation availability plus an overall verdict, for the editor and the exam page."""
+    available, feasible = check_blueprint(cur, role_id, allocations)
+    return [{**a, "available": n} for a, n in zip(allocations, available, strict=True)], feasible
 
 
 @bp.route("/exams/new", methods=["GET", "POST"])
@@ -266,51 +349,61 @@ def edit_exam(exam_id=None):
     with cursor() as cur:
         cur.execute("SELECT * FROM roles ORDER BY name")
         roles = cur.fetchall()
-        exam = None
+        cur.execute("SELECT id, slug, name FROM areas ORDER BY name")
+        areas = cur.fetchall()
+        exam, blueprint = None, None
         if exam_id:
             cur.execute("SELECT * FROM exams WHERE id = %s", (exam_id,))
             exam = cur.fetchone() or abort(404)
-        if request.method == "POST":
-            errors = []
-            data = _exam_from_form(request.form, errors)
-            if errors:
-                for e in errors:
-                    flash(e, "error")
-                return render_template("admin/exam_form.html", exam={**(exam or {}), **data}, roles=roles, kinds=KINDS)
-            cols = (
-                "title",
-                "role_id",
-                "instructions",
-                "question_count",
-                "time_limit_minutes",
-                "default_question_seconds",
-                "levels",
-                "categories",
-                "kinds",
-                "active",
+            blueprint = load_blueprint(cur, exam["blueprint_id"]) if exam["blueprint_id"] else None
+        if request.method == "GET":
+            if exam is None:
+                return _exam_form({"active": True, "ordering": "grouped"}, roles, areas)
+            ordering = blueprint["ordering"] if blueprint else "grouped"
+            allocations = blueprint["allocations"] if blueprint else []
+            return _exam_form({**exam, "ordering": ordering, "allocations": allocations}, roles, areas)
+
+        errors = []
+        data = _exam_from_form(request.form, errors)
+        if not errors:
+            report, feasible = _allocation_report(cur, data["role_id"], data["allocations"])
+            data["allocations"] = report
+            for a in report:
+                if a["available"] < a["count"]:
+                    errors.append(
+                        f"Allocation {a['position']} needs {a['count']} questions but only {a['available']} "
+                        "active questions for this role match it."
+                    )
+            if feasible is False and not errors:
+                errors.append(
+                    "The allocations overlap and share too few questions to fill all of them at once. "
+                    "Lower a count or narrow an allocation."
+                )
+        if errors:
+            for e in errors:
+                flash(e, "error")
+            return _exam_form({**(exam or {}), **data}, roles, areas, 400)
+
+        cols = ("title", "role_id", "instructions", "question_count", "time_limit_minutes", "default_question_seconds")
+        values = tuple(data[c] for c in cols)
+        if exam_id:
+            cur.execute(
+                "UPDATE exams SET title=%s, role_id=%s, instructions=%s, question_count=%s, "
+                "time_limit_minutes=%s, default_question_seconds=%s, active=%s WHERE id = %s",
+                (*values, data["active"], exam_id),
             )
-            values = tuple(data[c] for c in cols)
-            if exam_id:
-                cur.execute(
-                    "UPDATE exams SET title=%s, role_id=%s, instructions=%s, question_count=%s, "
-                    "time_limit_minutes=%s, default_question_seconds=%s, levels=%s, categories=%s, "
-                    "kinds=%s, active=%s WHERE id = %s",
-                    (*values, exam_id),
-                )
-            else:
-                cur.execute(
-                    "INSERT INTO exams (title, role_id, instructions, question_count, time_limit_minutes, "
-                    "default_question_seconds, levels, categories, kinds, active, created_by) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                    (*values, g.admin_email),
-                )
-                exam_id = cur.fetchone()["id"]
-            audit(cur, g.admin_email, "exam_saved", detail={"exam_id": exam_id})
-            pool = available_question_count(cur, {**data, "id": exam_id})
-            if pool < data["question_count"]:
-                flash(f"Only {pool} matching active questions exist; candidates will get {pool}.", "error")
-            return redirect(url_for("admin.exam", exam_id=exam_id))
-    return render_template("admin/exam_form.html", exam=exam or {"active": True, "kinds": []}, roles=roles, kinds=KINDS)
+        else:
+            cur.execute(
+                "INSERT INTO exams (title, role_id, instructions, question_count, time_limit_minutes, "
+                "default_question_seconds, active, created_by) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (*values, data["active"], g.admin_email),
+            )
+            exam_id = cur.fetchone()["id"]
+        blueprint_id = _save_blueprint(cur, exam_id, blueprint, data["ordering"], data["allocations"])
+        audit(cur, g.admin_email, "exam_saved", detail={"exam_id": exam_id, "blueprint_id": blueprint_id})
+    flash("Exam saved.", "ok")
+    return redirect(url_for("admin.exam", exam_id=exam_id))
 
 
 @bp.route("/exams/<int:exam_id>")
@@ -322,7 +415,10 @@ def exam(exam_id):
             "SELECT e.*, r.name AS role_name FROM exams e JOIN roles r ON r.id = e.role_id WHERE e.id = %s", (exam_id,)
         )
         exam = cur.fetchone() or abort(404)
-        pool = available_question_count(cur, exam)
+        blueprint = load_blueprint(cur, exam["blueprint_id"]) if exam["blueprint_id"] else None
+        allocations, feasible = _allocation_report(cur, exam["role_id"], blueprint["allocations"] if blueprint else [])
+        cur.execute("SELECT id, name FROM areas")
+        area_names = {a["id"]: a["name"] for a in cur.fetchall()}
         cur.execute(
             "SELECT i.id, i.email, i.candidate_name, i.expires_at, i.revoked_at, i.created_at, i.emailed_at, "
             "i.expires_at < now() AS expired, a.id AS attempt_id, a.status, a.reviewed_at, "
@@ -336,7 +432,10 @@ def exam(exam_id):
     return render_template(
         "admin/exam.html",
         exam=exam,
-        pool=pool,
+        blueprint=blueprint,
+        allocations=allocations,
+        feasible=feasible,
+        area_names=area_names,
         invites=invites,
         ttl=current_app.config["INVITE_TTL_DAYS"],
         mail=mail_enabled(),
@@ -520,6 +619,19 @@ def _describe(kind, payload, answer_key, response):
     return {"text": (response or {}).get("text", ""), "rubric": answer_key.get("rubric", "")}
 
 
+def area_subtotals(items):
+    """Score, maximum and ungraded count per area, in order of first appearance. Items need area_name, points and score."""
+    totals = {}
+    for it in items:
+        t = totals.setdefault(
+            it["area_name"], {"area": it["area_name"], "score": Decimal(0), "max": Decimal(0), "pending": 0}
+        )
+        t["score"] += it["score"] if it["score"] is not None else 0
+        t["max"] += it["points"]
+        t["pending"] += it["score"] is None
+    return list(totals.values())
+
+
 @bp.route("/attempts/<int:attempt_id>")
 @admin_required
 def attempt(attempt_id):
@@ -531,7 +643,7 @@ def attempt(attempt_id):
         )
         att = cur.fetchone() or abort(404)
         cur.execute(
-            "SELECT aq.*, q.category, q.level, q.external_id, "
+            "SELECT aq.*, q.level, q.external_id, "
             "EXTRACT(EPOCH FROM (aq.answered_at - aq.served_at))::int AS seconds_taken "
             "FROM attempt_questions aq JOIN questions q ON q.id = aq.question_id "
             "WHERE aq.attempt_id = %s ORDER BY aq.position",
@@ -548,9 +660,17 @@ def attempt(attempt_id):
         it["score"] = it["manual_score"] if it["manual_score"] is not None else it["auto_score"]
     total = sum((it["score"] or 0) for it in items)
     pending = sum(1 for it in items if it["score"] is None)
+    subtotals = area_subtotals(items)
     flags = sum(1 for ev in events if ev["event"].startswith("client_") and ev["event"] != "client_visibility_visible")
     return render_template(
-        "admin/attempt.html", att=att, items=items, events=events, total=total, pending=pending, flags=flags
+        "admin/attempt.html",
+        att=att,
+        items=items,
+        events=events,
+        total=total,
+        pending=pending,
+        flags=flags,
+        subtotals=subtotals,
     )
 
 
@@ -603,16 +723,28 @@ def _csv_safe(value):
 def export_results(exam_id):
     with cursor() as cur:
         cur.execute(
-            "SELECT i.email, i.candidate_name, a.status, a.started_at, a.submitted_at, a.max_score, a.reviewed_at, "
+            "SELECT a.id, i.email, i.candidate_name, a.status, a.started_at, a.submitted_at, a.max_score, "
+            "a.reviewed_at, b.version AS blueprint_version, "
             "(SELECT sum(coalesce(aq.manual_score, aq.auto_score)) FROM attempt_questions aq "
             " WHERE aq.attempt_id = a.id) AS score, "
             "(SELECT count(*) FROM attempt_questions aq WHERE aq.attempt_id = a.id "
             " AND aq.manual_score IS NULL AND aq.auto_score IS NULL) AS ungraded "
-            "FROM attempts a JOIN invites i ON i.id = a.invite_id WHERE a.exam_id = %s ORDER BY a.started_at",
+            "FROM attempts a JOIN invites i ON i.id = a.invite_id "
+            "LEFT JOIN blueprint_versions b ON b.id = a.blueprint_id WHERE a.exam_id = %s ORDER BY a.started_at",
             (exam_id,),
         )
         rows = cur.fetchall()
+        cur.execute(
+            "SELECT aq.attempt_id, aq.area_name, aq.points, coalesce(aq.manual_score, aq.auto_score) AS score "
+            "FROM attempt_questions aq JOIN attempts a ON a.id = aq.attempt_id WHERE a.exam_id = %s "
+            "ORDER BY aq.attempt_id, aq.position",
+            (exam_id,),
+        )
+        by_attempt = {}
+        for item in cur.fetchall():
+            by_attempt.setdefault(item["attempt_id"], []).append(item)
         audit(cur, g.admin_email, "results_exported", detail={"exam_id": exam_id})
+    areas = sorted({item["area_name"] for items in by_attempt.values() for item in items})
     buf = io.StringIO()
     w = csv.writer(buf)
     cols = [
@@ -625,15 +757,57 @@ def export_results(exam_id):
         "max_score",
         "ungraded",
         "reviewed_at",
+        "blueprint_version",
     ]
-    w.writerow(cols)
+    w.writerow(cols + [f"{label}: {area}" for area in areas for label in ("score", "max")])
     for r in rows:
-        w.writerow([_csv_safe(r[c]) for c in cols])
+        subtotals = {t["area"]: t for t in area_subtotals(by_attempt.get(r["id"], []))}
+        per_area = []
+        for area in areas:
+            t = subtotals.get(area)
+            per_area += [t["score"], t["max"]] if t else ["", ""]
+        w.writerow([_csv_safe(v) for v in [r[c] for c in cols] + per_area])
     return Response(
         buf.getvalue(),
         mimetype="text/csv",
         headers={"Content-Disposition": f"attachment; filename=exam-{exam_id}-results.csv"},
     )
+
+
+# --- Assessment areas ------------------------------------------------------------
+
+
+@bp.route("/areas", methods=["GET", "POST"])
+@admin_required
+def areas():
+    """Managed assessment areas. Slugs are permanent because banks reference them; names can be changed."""
+    with cursor() as cur:
+        if request.method == "POST":
+            slug = (request.form.get("slug") or "").strip().lower()
+            name = (request.form.get("name") or "").strip()
+            if not AREA_SLUG_RE.match(slug) or not 0 < len(name) <= 100:
+                flash(
+                    "Enter a slug (lowercase letters, digits and dashes) and a name of up to 100 characters.", "error"
+                )
+                return redirect(url_for("admin.areas"))
+            cur.execute(
+                "INSERT INTO areas (slug, name) VALUES (%s, %s) ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name",
+                (slug, name),
+            )
+            # questions.category mirrors the area name for compatibility; keep it in sync on rename.
+            cur.execute(
+                "UPDATE questions SET category = %s WHERE area_id = (SELECT id FROM areas WHERE slug = %s)",
+                (name, slug),
+            )
+            audit(cur, g.admin_email, "area_saved", detail={"slug": slug})
+            flash(f"Saved area '{name}'.", "ok")
+            return redirect(url_for("admin.areas"))
+        cur.execute(
+            "SELECT a.slug, a.name, count(q.id) FILTER (WHERE q.active) AS active, count(q.id) AS total "
+            "FROM areas a LEFT JOIN questions q ON q.area_id = a.id GROUP BY a.id ORDER BY a.name"
+        )
+        rows = cur.fetchall()
+    return render_template("admin/areas.html", areas=rows)
 
 
 # --- Admin users ---------------------------------------------------------------

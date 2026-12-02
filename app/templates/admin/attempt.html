@@ -10,6 +10,7 @@
   <dt>Started</dt><dd>{{ att.started_at.strftime('%Y-%m-%d %H:%M:%S') }}</dd>
   <dt>Submitted</dt><dd>{{ att.submitted_at.strftime('%Y-%m-%d %H:%M:%S') if att.submitted_at else '—' }}</dd>
   <dt>Score</dt><dd><strong>{{ total|float|round(2) }} / {{ att.max_score|float|round(2) }}</strong>{% if pending %} · {{ pending }} awaiting manual grading{% endif %}</dd>
+  <dt>By area</dt><dd>{% for t in subtotals %}{{ t.area }} {{ t.score|float|round(2) }} / {{ t.max|float|round(2) }}{% if t.pending %} ({{ t.pending }} ungraded){% endif %}{{ '; ' if not loop.last }}{% endfor %}</dd>
   <dt>Integrity signals</dt><dd>{{ flags }} (tab switches / pastes; informational only)</dd>
 </dl>
 
@@ -22,7 +23,7 @@
   {% for it in items %}
   <section class="card review">
     <header class="heading-row">
-      <h3>Q{{ it.position }} · {{ it.kind.replace('_', ' ') }} <span class="muted small">{{ it.external_id }} · {{ it.category }} · {{ it.level }}</span></h3>
+      <h3>Q{{ it.position }} · {{ it.kind.replace('_', ' ') }} <span class="muted small">{{ it.external_id }} · {{ it.area_name }} · {{ it.level }}</span></h3>
       <span class="muted small">
         {% if it.timed_out and not it.answered_at %}timed out / unanswered{% elif it.seconds_taken is not none %}{{ it.seconds_taken }}s{% endif %}
         {% if it.time_limit_seconds %} (limit {{ it.time_limit_seconds }}s){% endif %}

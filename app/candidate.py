@@ -17,7 +17,7 @@ def _load(cur, invite_id):
     cur.execute(
         "SELECT i.id, i.email, i.candidate_name, i.expires_at, i.revoked_at, "
         "e.id AS exam_id, e.title, e.instructions, e.question_count, e.time_limit_minutes, "
-        "e.default_question_seconds, e.role_id, e.levels, e.categories, e.kinds, e.active, "
+        "e.default_question_seconds, e.role_id, e.blueprint_id, e.active, "
         "(i.expires_at > now()) AS invite_open "
         "FROM invites i JOIN exams e ON e.id = i.exam_id WHERE i.id = %s",
         (invite_id,),
@@ -93,10 +93,7 @@ def start():
                     k: inv[k]
                     for k in (
                         "role_id",
-                        "levels",
-                        "categories",
-                        "kinds",
-                        "question_count",
+                        "blueprint_id",
                         "time_limit_minutes",
                         "default_question_seconds",
                     )

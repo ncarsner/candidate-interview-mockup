@@ -8,6 +8,7 @@ Unit tests run anywhere. Integration tests need a disposable PostgreSQL database
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -50,8 +51,8 @@ def db(app):
     with app.app_context():
         with cursor() as cur:
             cur.execute(
-                "TRUNCATE audit_events, attempt_questions, attempts, invites, exams, "
-                "question_roles, questions, roles, admins RESTART IDENTITY CASCADE"
+                "TRUNCATE audit_events, attempt_questions, attempts, invites, blueprint_allocations, "
+                "blueprint_versions, exams, question_roles, questions, areas, roles, admins RESTART IDENTITY CASCADE"
             )
             upsert_bank(cur, *normalize_bank(json.loads(SAMPLE.read_text())))
         yield cursor
@@ -62,7 +63,11 @@ def client(app, db):
     return app.test_client()
 
 
-def make_exam(db, **overrides):
+def make_exam(db, allocations: list[dict[str, Any]] | None = None, ordering="shuffled", **overrides):
+    """Create an exam with blueprint version 1.
+
+    Without `allocations`, the blueprint is one allocation built from the legacy-style `kinds`, `categories` (area names) and `levels` filters and `question_count`. Each allocation is a dict with `count` and optional `areas` (slugs), `kinds` and `levels`.
+    """
     exam = {
         "title": "Analyst screen",
         "role": "sample-analyst",
@@ -75,22 +80,42 @@ def make_exam(db, **overrides):
     }
     exam.update(overrides)
     with db() as cur:
+        if allocations is None:
+            cur.execute("SELECT slug FROM areas WHERE name = ANY(%s)", (exam["categories"],))
+            allocations = [
+                {
+                    "areas": [r["slug"] for r in cur.fetchall()],
+                    "kinds": exam["kinds"],
+                    "levels": exam["levels"],
+                    "count": exam["question_count"],
+                }
+            ]
         cur.execute(
-            "INSERT INTO exams (title, role_id, question_count, time_limit_minutes, default_question_seconds, "
-            "kinds, categories, levels, created_by) "
-            "SELECT %s, id, %s, %s, %s, %s, %s, %s, 'test' FROM roles WHERE slug = %s RETURNING id",
+            "INSERT INTO exams (title, role_id, question_count, time_limit_minutes, default_question_seconds, created_by) "
+            "SELECT %s, id, %s, %s, %s, 'test' FROM roles WHERE slug = %s RETURNING id",
             (
                 exam["title"],
-                exam["question_count"],
+                sum(a["count"] for a in allocations),
                 exam["time_limit_minutes"],
                 exam["default_question_seconds"],
-                exam["kinds"],
-                exam["categories"],
-                exam["levels"],
                 exam["role"],
             ),
         )
-        return cur.fetchone()["id"]
+        exam_id = cur.fetchone()["id"]
+        cur.execute(
+            "INSERT INTO blueprint_versions (exam_id, version, ordering, created_by) VALUES (%s, 1, %s, 'test') "
+            "RETURNING id",
+            (exam_id, ordering),
+        )
+        blueprint_id = cur.fetchone()["id"]
+        for position, a in enumerate(allocations, 1):
+            cur.execute(
+                "INSERT INTO blueprint_allocations (blueprint_id, position, area_ids, kinds, levels, count) "
+                "SELECT %s, %s, coalesce(array_agg(id), '{}'), %s, %s, %s FROM areas WHERE slug = ANY(%s)",
+                (blueprint_id, position, a.get("kinds", []), a.get("levels", []), a["count"], a.get("areas", [])),
+            )
+        cur.execute("UPDATE exams SET blueprint_id = %s WHERE id = %s", (blueprint_id, exam_id))
+        return exam_id
 
 
 def make_invite(db, exam_id, email="cand@example.com", token="tok-" + "a" * 40, days=7):

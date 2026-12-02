@@ -13,13 +13,18 @@ SAMPLE = Path(__file__).resolve().parent.parent / "data" / "sample_questions.jso
 
 
 def bank(*questions):
-    return {"roles": [{"slug": "dev", "name": "Dev"}], "questions": list(questions)}
+    return {
+        "areas": [{"slug": "general", "name": "General"}],
+        "roles": [{"slug": "dev", "name": "Dev"}],
+        "questions": list(questions),
+    }
 
 
 MC = {
     "id": "mc1",
     "kind": "multiple_choice",
     "prompt": "Pick B",
+    "area": "general",
     "roles": ["dev"],
     "options": ["A", "B", "C"],
     "correct": [1],
@@ -28,18 +33,27 @@ MATCH = {
     "id": "m1",
     "kind": "matching",
     "prompt": "Match",
+    "area": "general",
     "roles": ["dev"],
     "points": 4,
     "pairs": [["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"]],
     "distractors": ["5"],
 }
-SHORT = {"id": "s1", "kind": "short_answer", "prompt": "Explain", "roles": ["dev"], "rubric": "secret rubric"}
+SHORT = {
+    "id": "s1",
+    "kind": "short_answer",
+    "prompt": "Explain",
+    "area": "general",
+    "roles": ["dev"],
+    "rubric": "secret rubric",
+}
 
 
 def test_sample_bank_is_valid():
-    roles, questions = normalize_bank(json.loads(SAMPLE.read_text()))
+    roles, questions, areas = normalize_bank(json.loads(SAMPLE.read_text()))
     assert roles
     assert questions
+    assert {q["area"] for q in questions} <= {a["slug"] for a in areas}
     assert {q["kind"] for q in questions} == {"multiple_choice", "matching", "short_answer"}
 
 
@@ -62,7 +76,7 @@ def test_single_answer_requires_one_correct():
 
 
 def test_payload_and_key_are_separated():
-    _, (mc, match, short) = normalize_bank(bank(MC, MATCH, SHORT))
+    _, (mc, match, short), _ = normalize_bank(bank(MC, MATCH, SHORT))
     assert mc["answer_key"] == {"correct": ["o1"]}
     assert "correct" not in json.dumps(mc["payload"])
     assert "secret rubric" not in json.dumps(short["payload"])
@@ -70,7 +84,7 @@ def test_payload_and_key_are_separated():
 
 
 def test_presentation_hides_real_ids():
-    _, (mc, match) = normalize_bank(bank(MC, MATCH))
+    _, (mc, match), _ = normalize_bank(bank(MC, MATCH))
     view = render_view("multiple_choice", mc["payload"], build_presentation("multiple_choice", mc["payload"]))
     ids = {o["id"] for o in view["options"]}
     assert not ids & {"o0", "o1", "o2"}
@@ -83,7 +97,7 @@ def _token_for(presentation, key, real):
 
 
 def test_mc_grading_roundtrip_and_tamper_resistance():
-    _, (mc,) = normalize_bank(bank(MC))
+    _, (mc,), _ = normalize_bank(bank(MC))
     pres = build_presentation("multiple_choice", mc["payload"])
     right = MultiDict([("choice", _token_for(pres, "options", "o1"))])
     assert (
@@ -103,14 +117,14 @@ def test_mc_grading_roundtrip_and_tamper_resistance():
 
 def test_multi_select_requires_exact_set():
     q = {**MC, "id": "mm", "correct": [0, 2], "multiple": True}
-    _, (mc,) = normalize_bank(bank(q))
+    _, (mc,), _ = normalize_bank(bank(q))
     assert auto_grade("multiple_choice", mc["answer_key"], {"choices": ["o0", "o2"]}, 2) == 2
     assert auto_grade("multiple_choice", mc["answer_key"], {"choices": ["o0"]}, 2) == 0
     assert auto_grade("multiple_choice", mc["answer_key"], {"choices": ["o0", "o1", "o2"]}, 2) == 0
 
 
 def test_matching_partial_credit():
-    _, (m,) = normalize_bank(bank(MATCH))
+    _, (m,), _ = normalize_bank(bank(MATCH))
     pres = build_presentation("matching", m["payload"])
     form = MultiDict()
     for real_left, real_right in (("l0", "r0"), ("l1", "r1"), ("l2", "r4"), ("l3", "r2")):
@@ -120,14 +134,14 @@ def test_matching_partial_credit():
 
 
 def test_short_answer_truncated_and_manual():
-    _, (s,) = normalize_bank(bank({**SHORT, "max_length": 10}))
+    _, (s,), _ = normalize_bank(bank({**SHORT, "max_length": 10}))
     resp = parse_response("short_answer", s["payload"], {}, MultiDict([("answer", "x" * 50)]), 5000)
     assert resp == {"text": "x" * 10}
     assert auto_grade("short_answer", s["answer_key"], resp, 5) is None
 
 
 def test_unanswered_scores_zero():
-    _, (mc,) = normalize_bank(bank(MC))
+    _, (mc,), _ = normalize_bank(bank(MC))
     assert auto_grade("multiple_choice", mc["answer_key"], None, 1) == 0
 
 
@@ -137,21 +151,21 @@ def test_unanswered_scores_zero():
 def _roundtrip(q):
     from app.questions import question_from_form, question_to_form
 
-    _, (normalized,) = normalize_bank(bank(q))
-    row = {**normalized, "points": Decimal(str(normalized["points"]))}
+    _, (normalized,), _ = normalize_bank(bank(q))
+    row = {**normalized, "points": Decimal(str(normalized["points"])), "area_slug": normalized["area"]}
     form = question_to_form(row)
     md = MultiDict({k: str(v) for k, v in form.items() if v is not None and k != "multiple"})
     if form.get("multiple"):
         md["multiple"] = "on"
     md.setlist("roles", ["dev"])
-    _, (again,) = normalize_bank(bank(question_from_form(md, q["kind"])))
+    _, (again,), _ = normalize_bank(bank(question_from_form(md, q["kind"])))
     return normalized, again
 
 
 @pytest.mark.parametrize("q", [MC, {**MC, "id": "mm", "correct": [0, 2], "multiple": True}, MATCH, SHORT])
 def test_editor_roundtrip_preserves_question(q):
     before, after = _roundtrip(q)
-    for field in ("payload", "answer_key", "prompt", "points", "kind"):
+    for field in ("payload", "answer_key", "prompt", "points", "kind", "area"):
         assert before[field] == after[field], field
 
 
@@ -175,3 +189,9 @@ def test_editor_reports_bad_input():
         normalize_bank(bank(question_from_form(form, "matching")))
     assert any("points" in e for e in exc.value.errors)
     assert any("pair" in e for e in exc.value.errors)
+
+
+def test_question_requires_an_area_slug():
+    with pytest.raises(ImportErrorList) as exc:
+        normalize_bank(bank({**MC, "area": "Not A Slug"}, {**SHORT, "area": None}))
+    assert sum("'area'" in e for e in exc.value.errors) == 2

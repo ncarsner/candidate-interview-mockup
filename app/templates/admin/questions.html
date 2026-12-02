@@ -30,14 +30,14 @@
 </form>
 
 <table class="data">
-  <thead><tr><th>ID</th><th>Type</th><th>Prompt</th><th>Category</th><th>Level</th><th>Roles</th><th>Pts</th><th>Timer</th><th></th></tr></thead>
+  <thead><tr><th>ID</th><th>Type</th><th>Prompt</th><th>Area</th><th>Level</th><th>Roles</th><th>Pts</th><th>Timer</th><th></th></tr></thead>
   <tbody>
   {% for q in questions %}
     <tr class="{{ '' if q.active else 'inactive' }}">
       <td><a href="{{ url_for('admin.edit_question', qid=q.id) }}"><code>{{ q.external_id }}</code></a></td>
       <td>{{ q.kind.replace('_', ' ') }}</td>
       <td class="clip">{{ q.prompt }}</td>
-      <td>{{ q.category }}</td>
+      <td>{{ q.area_name }}</td>
       <td>{{ q.level }}</td>
       <td>{{ q.roles|reject('none')|join(', ') }}</td>
       <td>{{ q.points|float|round(2) }}</td>

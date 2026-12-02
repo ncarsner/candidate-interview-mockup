@@ -99,14 +99,13 @@ def _register_cli(app):
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         try:
-            roles, questions = normalize_bank(data)
             with cursor() as cur:
-                counts = upsert_bank(cur, roles, questions)
+                counts = upsert_bank(cur, *normalize_bank(data))
         except ImportErrorList as exc:
             for err in exc.errors:
                 click.echo(f"error: {err}", err=True)
             raise SystemExit(1) from exc
-        click.echo(f"Imported {counts['questions']} questions, {counts['roles']} roles.")
+        click.echo(f"Imported {counts['questions']} questions, {counts['roles']} roles, {counts['areas']} areas.")
 
     @app.cli.command("purge-candidates")
     @click.option("--days", type=int, default=None, help="Override RETENTION_DAYS.")

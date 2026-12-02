@@ -122,3 +122,85 @@ CREATE TABLE IF NOT EXISTS audit_events (
 CREATE INDEX IF NOT EXISTS audit_attempt_idx ON audit_events (attempt_id);
 
 -- Future column additions go below as `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` so this file stays safe to re-run against existing databases.
+
+-- --- Exam blueprints and managed areas ----------------------------------------------
+
+-- An area is a managed assessment area (for example SQL or Stakeholder Engagement). The slug is stable; the name can be edited without breaking blueprints.
+CREATE TABLE IF NOT EXISTS areas (
+    id    SERIAL PRIMARY KEY,
+    slug  TEXT NOT NULL UNIQUE,
+    name  TEXT NOT NULL
+);
+
+ALTER TABLE questions ADD COLUMN IF NOT EXISTS area_id INTEGER REFERENCES areas(id);
+
+-- Backfill areas from the legacy free-text category column, then require an area on every question. questions.category is kept in sync with the area name for compatibility and is no longer read.
+INSERT INTO areas (slug, name)
+SELECT DISTINCT ON (s.slug) s.slug, coalesce(nullif(trim(s.category), ''), 'General')
+FROM (
+    SELECT category, coalesce(nullif(trim(both '-' FROM regexp_replace(lower(category), '[^a-z0-9]+', '-', 'g')), ''), 'general') AS slug
+    FROM questions WHERE area_id IS NULL
+) s
+ORDER BY s.slug, s.category
+ON CONFLICT (slug) DO NOTHING;
+
+UPDATE questions q SET area_id = a.id
+FROM areas a
+WHERE q.area_id IS NULL
+  AND a.slug = coalesce(nullif(trim(both '-' FROM regexp_replace(lower(q.category), '[^a-z0-9]+', '-', 'g')), ''), 'general');
+
+ALTER TABLE questions ALTER COLUMN area_id SET NOT NULL;
+CREATE INDEX IF NOT EXISTS questions_area_idx ON questions (area_id);
+
+-- A blueprint version is an immutable, ordered list of allocations for one exam. Editing an exam's composition creates a new version; attempts keep the version they were drawn from.
+-- ordering: 'grouped' presents allocations in blueprint order (random within each); 'shuffled' randomizes the whole exam.
+CREATE TABLE IF NOT EXISTS blueprint_versions (
+    id          SERIAL PRIMARY KEY,
+    exam_id     INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+    version     INTEGER NOT NULL CHECK (version >= 1),
+    ordering    TEXT NOT NULL DEFAULT 'grouped' CHECK (ordering IN ('grouped', 'shuffled')),
+    created_by  TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (exam_id, version)
+);
+
+-- Each allocation draws `count` questions from the exam role's active questions that match every non-empty filter. Empty arrays mean any area, type or level.
+CREATE TABLE IF NOT EXISTS blueprint_allocations (
+    blueprint_id  INTEGER NOT NULL REFERENCES blueprint_versions(id) ON DELETE CASCADE,
+    position      INTEGER NOT NULL CHECK (position >= 1),
+    area_ids      INTEGER[] NOT NULL DEFAULT '{}',
+    kinds         TEXT[] NOT NULL DEFAULT '{}' CHECK (kinds <@ ARRAY['multiple_choice', 'short_answer', 'matching']),
+    levels        TEXT[] NOT NULL DEFAULT '{}',
+    count         INTEGER NOT NULL CHECK (count BETWEEN 1 AND 200),
+    PRIMARY KEY (blueprint_id, position)
+);
+
+-- exams.blueprint_id is the current version. exams.question_count is derived from it; exams.levels, categories and kinds are legacy filters kept only for the migration below.
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS blueprint_id INTEGER REFERENCES blueprint_versions(id);
+ALTER TABLE attempts ADD COLUMN IF NOT EXISTS blueprint_id INTEGER REFERENCES blueprint_versions(id);
+ALTER TABLE attempt_questions ADD COLUMN IF NOT EXISTS area_id INTEGER REFERENCES areas(id);
+ALTER TABLE attempt_questions ADD COLUMN IF NOT EXISTS area_name TEXT;
+ALTER TABLE attempt_questions ADD COLUMN IF NOT EXISTS allocation INTEGER;
+
+-- Migrate exams created before blueprints into an equivalent single-allocation version 1 that reproduces the legacy draw (role pool, legacy filters, question_count, random order).
+INSERT INTO blueprint_versions (exam_id, version, ordering, created_by)
+SELECT e.id, 1, 'shuffled', 'migration' FROM exams e WHERE e.blueprint_id IS NULL
+ON CONFLICT (exam_id, version) DO NOTHING;
+
+INSERT INTO blueprint_allocations (blueprint_id, position, area_ids, kinds, levels, count)
+SELECT b.id, 1,
+       coalesce((SELECT array_agg(DISTINCT a.id) FROM areas a, unnest(e.categories) c
+                 WHERE a.slug = coalesce(nullif(trim(both '-' FROM regexp_replace(lower(c), '[^a-z0-9]+', '-', 'g')), ''), 'general')), '{}'),
+       e.kinds, e.levels, e.question_count
+FROM exams e JOIN blueprint_versions b ON b.exam_id = e.id AND b.version = 1
+WHERE e.blueprint_id IS NULL
+ON CONFLICT (blueprint_id, position) DO NOTHING;
+
+UPDATE exams e SET blueprint_id = b.id
+FROM blueprint_versions b
+WHERE e.blueprint_id IS NULL AND b.exam_id = e.id AND b.version = 1;
+
+-- Backfill area snapshots on attempts drawn before blueprints, so per-area subtotals cover them too.
+UPDATE attempt_questions aq SET area_id = q.area_id, area_name = a.name
+FROM questions q JOIN areas a ON a.id = q.area_id
+WHERE aq.area_id IS NULL AND q.id = aq.question_id;

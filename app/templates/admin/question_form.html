@@ -45,7 +45,12 @@
   {% endif %}
 
   <div class="grid-3">
-    <label>Category <input name="category" value="{{ form.category or '' }}" maxlength="100" placeholder="SQL"></label>
+    <label>Area
+      <select name="area" required>
+        <option value="">Choose an area...</option>
+        {% for a in areas %}<option value="{{ a.slug }}" {{ 'selected' if a.slug == form.area }}>{{ a.name }}</option>{% endfor %}
+      </select>
+    </label>
     <label>Level <input name="level" value="{{ form.level or '' }}" maxlength="50" placeholder="Junior"></label>
     <label>Points <input type="number" name="points" step="0.25" min="0.25" max="1000" value="{{ form.points or 1 }}"></label>
     <label>Time limit (seconds) <input type="number" name="time_limit_seconds" min="10" max="7200" value="{{ form.time_limit_seconds or '' }}" placeholder="exam default"></label>
