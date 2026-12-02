@@ -42,9 +42,8 @@ services:
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
-    command: >
-      sh -c "flask init-db && gunicorn wsgi:app --bind 0.0.0.0:8000 --workers 2 --threads 4
-             --worker-class gthread --access-logfile -"
+    # Keep the gunicorn command on one line: YAML preserves line breaks in more-indented folded lines, and sh would run each line as a separate command.
+    command: ["sh", "-c", "flask init-db && exec gunicorn wsgi:app --bind 0.0.0.0:8000 --workers 2 --threads 4 --worker-class gthread --access-logfile - --no-control-socket"]
 
   maintenance:
     # Daily: close abandoned attempts and purge candidate data older than RETENTION_DAYS.
