@@ -86,7 +86,9 @@ uv run pre-commit run --all-files   # everything CI's lint job runs
 - **Dependency audit:** `uv export --frozen --no-dev --no-hashes --format requirements-txt | uv run pip-audit -r /dev/stdin --disable-pip --no-deps` (CI runs this too).
 - **Pre-commit hooks:** besides ruff and ty, the hooks block committing `.env` files and question banks, even with `git add -f`.
 
-Other CLI commands, run as `uv run flask <command>` locally: `init-db`, `add-admin you@example.com`, and `purge-candidates [--days N] [--dry-run]`.
+- **Configuration:** the app reads configuration only from the process environment and never loads `.env` files on its own, so tests and tools never pick up deployment secrets by accident. Docker Compose passes `.env` to the containers explicitly. To run a command outside Compose against a specific env file, pass it on purpose, for example `uv run --env-file .env.dev flask init-db`. Keep separate env files for local development and deployment.
+
+Other CLI commands, run as `uv run --env-file <file> flask <command>` locally: `init-db`, `add-admin you@example.com`, and `purge-candidates [--days N] [--dry-run]`.
 
 ### Layout
 
