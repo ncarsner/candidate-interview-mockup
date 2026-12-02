@@ -172,3 +172,6 @@ GEMINI.md
 .aider*
 .github/copilot-instructions.md
 .github/instructions/
+
+# Local-only documents, such as deployment notes, are prefixed with an underscore and never committed.
+_*.md
