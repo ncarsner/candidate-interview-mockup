@@ -67,7 +67,7 @@ uv sync                                     # create .venv with runtime + dev de
 uv run pre-commit install --install-hooks   # lint/format/type-check on commit, tests on push
 
 # Disposable database for the integration tests (unit tests run without it)
-docker run -d --rm --name screening-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=screening_test -p 127.0.0.1:55432:5432 postgres:17-alpine
+docker run -d --rm --name screening-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=screening_test -p 127.0.0.1:55432:5432 postgres:19-alpine
 export TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/screening_test
 
 uv run pytest                       # unit + integration tests
