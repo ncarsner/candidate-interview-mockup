@@ -8,6 +8,9 @@ The examples below are placeholders that illustrate the format only; never base 
 
 ```json
 {
+  "areas": [
+    {"slug": "sql", "name": "SQL"}
+  ],
   "roles": [
     {"slug": "data-analyst", "name": "Data Analyst", "description": "optional"}
   ],
@@ -15,7 +18,7 @@ The examples below are placeholders that illustrate the format only; never base 
 }
 ```
 
-`roles` is optional if the roles already exist. Questions reference roles by `slug`.
+`areas` and `roles` are optional if they already exist. Questions reference both by `slug`. Areas are the managed assessment areas that exam blueprints allocate questions from; they can also be created and renamed under **Admin → Areas**. An import that references an area slug that is neither declared in the bank nor already stored is rejected as a whole, so a typo can't create a stray area. Declaring an existing slug with a new name renames the area.
 
 ## Common fields
 
@@ -25,7 +28,7 @@ The examples below are placeholders that illustrate the format only; never base 
 | `kind` | yes | `multiple_choice`, `matching`, or `short_answer` |
 | `prompt` | yes | Plain text. Newlines are preserved and HTML is escaped. |
 | `roles` | yes | List of role slugs |
-| `category` | no | Used for exam filters (default `General`) |
+| `area` | yes | Area slug (see above) |
 | `level` | no | e.g. `Entry-Level`, `Junior`, `Senior` (default `Any`) |
 | `points` | no | Default 1 |
 | `time_limit_seconds` | no | 10–7200. Overrides the exam's per-question default |

@@ -14,6 +14,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from psycopg2.extras import Json
 
 KINDS = ("multiple_choice", "short_answer", "matching")
+
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
@@ -34,7 +35,7 @@ def _text(value, field, errors, where, max_len=4000, required=True):
 
 
 def normalize_bank(data):
-    """Validate an uploaded bank and return (roles, questions) ready for upsert.
+    """Validate an uploaded bank and return (roles, questions, areas) ready for upsert_bank().
 
     Raises ImportErrorList listing every problem found, so authors can fix them in one pass.
     """
@@ -55,6 +56,14 @@ def normalize_bank(data):
                 "description": _text(r.get("description", ""), "description", errors, where, 1000, required=False),
             }
         )
+
+    areas = []
+    for i, a in enumerate(data.get("areas", [])):
+        where = f"areas[{i}]"
+        if not isinstance(a, dict) or not _SLUG_RE.match(str(a.get("slug", ""))):
+            errors.append(f"{where}: 'slug' must be lowercase letters, digits and dashes")
+            continue
+        areas.append({"slug": a["slug"], "name": _text(a.get("name"), "name", errors, where, 100)})
 
     questions, seen = [], set()
     raw_questions = data.get("questions")
@@ -83,6 +92,9 @@ def normalize_bank(data):
             errors.append(f"{where}: 'roles' must be a non-empty list of role slugs")
             q_roles = []
 
+        if not _SLUG_RE.match(str(q.get("area", ""))):
+            errors.append(f"{where}: 'area' must be an area slug (lowercase letters, digits and dashes)")
+
         points = q.get("points", 1)
         if not isinstance(points, (int, float)) or isinstance(points, bool) or not 0 < points <= 1000:
             errors.append(f"{where}: 'points' must be a number between 0 and 1000")
@@ -96,7 +108,7 @@ def normalize_bank(data):
             "external_id": qid,
             "kind": kind,
             "prompt": _text(q.get("prompt"), "prompt", errors, where, 8000),
-            "category": _text(q.get("category", "General"), "category", errors, where, 100),
+            "area": str(q.get("area", "")),
             "level": _text(q.get("level", "Any"), "level", errors, where, 50),
             "points": points,
             "time_limit_seconds": limit,
@@ -111,7 +123,7 @@ def normalize_bank(data):
 
     if errors:
         raise ImportErrorList(errors)
-    return roles, questions
+    return roles, questions, areas
 
 
 def _build_multiple_choice(q):
@@ -166,8 +178,21 @@ _KIND_BUILDERS = {
 }
 
 
-def upsert_bank(cur, roles, questions):
-    """Insert or update roles and questions by slug / external id. Returns counts."""
+def upsert_bank(cur, roles, questions, areas=()):
+    """Insert or update areas, roles and questions by slug / external id. Returns counts.
+
+    Questions may reference areas declared in the same bank or already stored; any other area is rejected.
+    """
+    for a in areas:
+        cur.execute(
+            "INSERT INTO areas (slug, name) VALUES (%s, %s) ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name",
+            (a["slug"], a["name"]),
+        )
+    cur.execute("SELECT id, slug, name FROM areas")
+    area_rows = {row["slug"]: row for row in cur.fetchall()}
+    missing_areas = sorted({q["area"] for q in questions if q["area"] not in area_rows})
+    if missing_areas:
+        raise ImportErrorList([f"unknown areas: {missing_areas}"])
     for r in roles:
         cur.execute(
             "INSERT INTO roles (slug, name, description) VALUES (%s, %s, %s) "
@@ -181,17 +206,18 @@ def upsert_bank(cur, roles, questions):
         raise ImportErrorList([f"unknown roles: {missing}"])
     for q in questions:
         cur.execute(
-            "INSERT INTO questions (external_id, kind, prompt, category, level, points, "
-            "time_limit_seconds, payload, answer_key) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "INSERT INTO questions (external_id, kind, prompt, area_id, category, level, points, "
+            "time_limit_seconds, payload, answer_key) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (external_id) DO UPDATE SET kind = EXCLUDED.kind, prompt = EXCLUDED.prompt, "
-            "category = EXCLUDED.category, level = EXCLUDED.level, points = EXCLUDED.points, "
+            "area_id = EXCLUDED.area_id, category = EXCLUDED.category, level = EXCLUDED.level, points = EXCLUDED.points, "
             "time_limit_seconds = EXCLUDED.time_limit_seconds, payload = EXCLUDED.payload, "
             "answer_key = EXCLUDED.answer_key, updated_at = now() RETURNING id",
             (
                 q["external_id"],
                 q["kind"],
                 q["prompt"],
-                q["category"],
+                area_rows[q["area"]]["id"],
+                area_rows[q["area"]]["name"],
                 q["level"],
                 q["points"],
                 q["time_limit_seconds"],
@@ -203,7 +229,7 @@ def upsert_bank(cur, roles, questions):
         cur.execute("DELETE FROM question_roles WHERE question_id = %s", (qid,))
         for slug in q["roles"]:
             cur.execute("INSERT INTO question_roles (question_id, role_id) VALUES (%s, %s)", (qid, role_ids[slug]))
-    return {"roles": len(roles), "questions": len(questions)}
+    return {"areas": len(areas), "roles": len(roles), "questions": len(questions)}
 
 
 # --- Per-attempt presentation -------------------------------------------------
@@ -318,7 +344,7 @@ def question_from_form(form, kind):
         "id": (form.get("external_id") or "").strip(),
         "kind": kind,
         "prompt": form.get("prompt") or "",
-        "category": (form.get("category") or "").strip() or "General",
+        "area": (form.get("area") or "").strip(),
         "level": (form.get("level") or "").strip() or "Any",
         "roles": form.getlist("roles"),
     }
@@ -350,7 +376,8 @@ def question_from_form(form, kind):
 def question_to_form(row):
     """Inverse of question_from_form, for pre-filling the editor from a stored question."""
     payload, key = row["payload"], row["answer_key"]
-    out = {k: row[k] for k in ("external_id", "kind", "prompt", "category", "level", "time_limit_seconds")}
+    out = {k: row[k] for k in ("external_id", "kind", "prompt", "level", "time_limit_seconds")}
+    out["area"] = row.get("area_slug", "")
     out["points"] = f"{row['points']:g}"
     if row["kind"] == "multiple_choice":
         out["options"] = "\n".join(("* " if o["id"] in key["correct"] else "") + o["text"] for o in payload["options"])

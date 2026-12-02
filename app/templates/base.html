@@ -16,6 +16,7 @@
       {% if admin_email %}
         <a href="{{ url_for('admin.dashboard') }}">Exams</a>
         <a href="{{ url_for('admin.questions') }}">Questions</a>
+        <a href="{{ url_for('admin.areas') }}">Areas</a>
         <a href="{{ url_for('admin.admins') }}">Admins</a>
         <span class="muted">{{ admin_email }}</span>
       {% elif candidate_email %}

@@ -280,13 +280,23 @@ def test_question_import_via_ui(client, db):
     import io
 
     login_admin(client)
-    bank = b'{"questions":[{"id":"new-1","kind":"short_answer","prompt":"Hi","roles":["sample-analyst"]}]}'
-    client.post(
-        "/admin/questions/import", data={"bank": (io.BytesIO(bank), "b.json")}, content_type="multipart/form-data"
-    )
-    with db() as cur:
-        cur.execute("SELECT 1 FROM questions WHERE external_id = 'new-1'")
-        assert cur.fetchone()
+    q = '{"id":"new-1","kind":"short_answer","prompt":"Hi","roles":["sample-analyst"],"area":"%s"}'
+    for area in ("no-such-area", "sql"):
+        bank = ('{"questions":[' + q % area + "]}").encode()
+        resp = client.post(
+            "/admin/questions/import",
+            data={"bank": (io.BytesIO(bank), "b.json")},
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        with db() as cur:
+            cur.execute("SELECT a.slug FROM questions q JOIN areas a ON a.id = q.area_id WHERE external_id = 'new-1'")
+            row = cur.fetchone()
+        if area == "sql":
+            assert row["slug"] == "sql"
+        else:
+            assert "unknown areas" in resp.get_data(as_text=True)
+            assert row is None
 
 
 # --- Platform hardening ------------------------------------------------------
@@ -357,6 +367,6 @@ def test_every_page_renders(client, db):
         resp = client.get(url, follow_redirects=True)
         assert resp.status_code in (200, 404), url
     resp = client.post(
-        "/admin/exams/new", data={"title": "T", "role_id": "1", "question_count": "500", "time_limit_minutes": "10"}
+        "/admin/exams/new", data={"title": "T", "role_id": "1", "a0_count": "500", "time_limit_minutes": "10"}
     )
-    assert "Question count" in resp.get_data(as_text=True)
+    assert "count must be 1-200" in resp.get_data(as_text=True)

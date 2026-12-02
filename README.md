@@ -2,7 +2,7 @@
 
 A small, security-focused web app for first-round, take-home-style technical screening exams. It follows [Flask Vibe](https://www.flaskvibe.com) conventions: Flask, PostgreSQL through raw parameterized `psycopg2`, Jinja templates, vanilla JS, and no ORM or build step.
 
-- **Role-specific exams.** Tag questions with roles, categories and levels. An exam draws N random questions for a role, optionally filtered by level, category or question type.
+- **Role-specific exam blueprints.** Tag questions with roles, a managed assessment area and a level. An exam's blueprint lists allocations (area, optional type, optional level, count), and every attempt draws exactly that many distinct questions per allocation, grouped by allocation or shuffled. The editor checks the pool can fill the blueprint before saving, and changing the blueprint creates a new version while started attempts keep theirs.
 - **Question types.** Multiple choice (single or select-all), matching (with distractors), and short answer (graded by a reviewer against a rubric).
 - **Timing.** Each exam has an overall limit, and questions can have their own limits. Deadlines are enforced on the server, and questions are shown one at a time with no going back.
 - **Easy access, verified identity.** Each candidate gets a single-use link and confirms their identity with Google, GitHub or your OIDC provider, using the invited email address.
@@ -52,10 +52,10 @@ Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` (`starttls`/`ssl`), `SMTP_USERNAME
 ## Workflow
 
 1. **Add questions.** Use Admin → Questions → New question, import JSON from the same page, or run `flask import-questions bank.json`. The format is in [docs/question-format.md](docs/question-format.md).
-2. **Create an exam.** Choose a role, the number of questions, the total time, an optional per-question default, and optional level/category/type filters.
+2. **Create an exam.** Choose a role, the total time, an optional per-question default, the question order, and the blueprint allocations. Each allocation shows how many active questions match it.
 3. **Invite candidates.** Paste `email, Name` lines, and tick "Email each candidate" if SMTP is configured. Each link is also shown to you once. Links expire after `INVITE_TTL_DAYS`, and can be replaced or revoked at any time.
 4. **Candidate takes the exam.** They open the link, sign in to verify their email, read the instructions, then start. If they get disconnected, the same link resumes the exam.
-5. **Review.** The dashboard lists attempts awaiting review. Grade short answers, adjust scores, mark the review complete, and export CSV.
+5. **Review.** The dashboard lists attempts awaiting review. Grade short answers, adjust scores, mark the review complete, and export CSV. The review page and the CSV include per-area subtotals.
 6. **Clean up.** Use "Delete data" on a candidate to honor an erasure request. Everything older than `RETENTION_DAYS` is purged automatically. You can preview a purge with `flask purge-candidates --dry-run`.
 
 ## Development

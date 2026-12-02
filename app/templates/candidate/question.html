@@ -16,7 +16,7 @@
 
 <form method="post" action="{{ url_for('candidate.answer', position=row.position) }}" id="answer-form" autocomplete="off">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <p class="meta muted">{{ row.category }} · {{ row.points|float|round(2) }} pt{{ '' if row.points == 1 else 's' }}</p>
+  <p class="meta muted">{{ row.area_name }} · {{ row.points|float|round(2) }} pt{{ '' if row.points == 1 else 's' }}</p>
   <div class="prompt">{{ row.prompt }}</div>
 
   {% with kind = row.kind %}{% include "_question_fields.html" %}{% endwith %}

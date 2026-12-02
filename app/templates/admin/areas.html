@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Areas{% endblock %}
+{% block content %}
+<h1>Assessment areas</h1>
+<p class="muted">Every question belongs to one area, and exam blueprints allocate questions by area. Question banks reference areas by slug, and an import that names an unknown slug is rejected. Slugs are permanent; saving an existing slug renames the area.</p>
+
+<form method="post" class="form row">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Slug <input name="slug" required maxlength="64" pattern="[a-z0-9][a-z0-9-]*" placeholder="data-quality"></label>
+  <label>Name <input name="name" required maxlength="100" placeholder="Data Quality"></label>
+  <button class="button primary">Save area</button>
+</form>
+
+<table class="data">
+  <thead><tr><th>Name</th><th>Slug</th><th>Active questions</th><th>All questions</th></tr></thead>
+  <tbody>
+  {% for a in areas %}
+    <tr><td>{{ a.name }}</td><td><code>{{ a.slug }}</code></td><td>{{ a.active }}</td><td>{{ a.total }}</td></tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">No areas yet. Add one here or declare them in an imported bank.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

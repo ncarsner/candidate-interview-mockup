@@ -11,11 +11,28 @@
 </div>
 <dl class="facts">
   <dt>Role</dt><dd>{{ exam.role_name }}</dd>
-  <dt>Draws</dt><dd>{{ exam.question_count }} of {{ pool }} matching questions{% if pool < exam.question_count %} <span class="warn">(pool too small)</span>{% endif %}</dd>
+  <dt>Draws</dt><dd>{{ exam.question_count }} questions{% if blueprint %}, blueprint v{{ blueprint.version }}, {{ 'grouped by allocation' if blueprint.ordering == 'grouped' else 'shuffled' }}{% endif %}{% if not feasible %} <span class="warn">(the pool can't fill this blueprint; candidates can't start)</span>{% endif %}</dd>
   <dt>Time</dt><dd>{{ exam.time_limit_minutes }} min{% if exam.default_question_seconds %}, {{ exam.default_question_seconds }}s/question default{% endif %}</dd>
-  <dt>Filters</dt><dd>{{ (exam.levels + exam.categories + exam.kinds)|join(', ') or 'none' }}</dd>
   <dt>Status</dt><dd>{{ 'Active' if exam.active else 'Inactive' }}</dd>
 </dl>
+
+<table class="data">
+  <thead><tr><th>#</th><th>Areas</th><th>Types</th><th>Levels</th><th>Count</th><th>Available</th></tr></thead>
+  <tbody>
+  {% for a in allocations %}
+    <tr>
+      <td>{{ a.position }}</td>
+      <td>{% for id in a.area_ids %}{{ area_names.get(id, '?') }}{{ ', ' if not loop.last }}{% else %}any{% endfor %}</td>
+      <td>{{ a.kinds|join(', ')|replace('_', ' ') or 'any' }}</td>
+      <td>{{ a.levels|join(', ') or 'any' }}</td>
+      <td>{{ a.count }}</td>
+      <td><span class="{{ 'warn' if a.available < a.count }}">{{ a.available }}</span></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="muted">No blueprint yet. Edit the exam to add allocations.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
 
 <section class="card">
   <h2>Invite candidates</h2>

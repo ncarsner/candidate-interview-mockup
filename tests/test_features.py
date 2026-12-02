@@ -131,8 +131,10 @@ def test_create_and_edit_question_in_browser(client, db):
         "prompt": "Pick B",
         "options": "A\n* B",
         "roles": ["sample-analyst"],
+        "area": "sql",
         "points": "2",
     }
+    assert client.post("/admin/questions/new", data={**form, "area": "nope"}).status_code == 400
     assert client.post("/admin/questions/new", data=form).status_code == 302
     with db() as cur:
         cur.execute("SELECT id, answer_key, points FROM questions WHERE external_id = 'ui-1'")
@@ -141,6 +143,7 @@ def test_create_and_edit_question_in_browser(client, db):
     assert q["points"] == 2
     page = client.get(f"/admin/questions/{q['id']}/edit").get_data(as_text=True)
     assert "* B" in page
+    assert '<option value="sql" selected>' in page
     # Duplicate ids and invalid input re-render with errors instead of saving.
     assert client.post("/admin/questions/new", data=form).status_code == 400
     assert client.post(f"/admin/questions/{q['id']}/edit", data={**form, "options": "only one"}).status_code == 400
