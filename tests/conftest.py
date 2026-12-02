@@ -1,7 +1,7 @@
 """Test fixtures.
 
 Unit tests run anywhere. Integration tests need a disposable PostgreSQL database:
-    docker run -d --rm -e POSTGRES_PASSWORD=test -e POSTGRES_DB=screening_test -p 127.0.0.1:55432:5432 postgres:17-alpine
+    docker run -d --rm -e POSTGRES_PASSWORD=test -e POSTGRES_DB=screening_test -p 127.0.0.1:55432:5432 postgres:19-alpine
     export TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/screening_test
 """
 
