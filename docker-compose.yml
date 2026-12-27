@@ -1,7 +1,7 @@
 # Local / single-host deployment. For production put a TLS-terminating reverse proxy (Caddy, nginx, Traefik) in front and set TRUSTED_PROXIES=1.
 services:
   db:
-    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    image: postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     environment:
       POSTGRES_DB: screening
       POSTGRES_USER: screening
@@ -16,7 +16,7 @@ services:
 
   redis:
     # Shared rate-limit counters across workers/containers. Holds no candidate data.
-    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb",
               "--maxmemory-policy", "allkeys-lru"]
     read_only: true
