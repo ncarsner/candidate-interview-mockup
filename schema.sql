@@ -214,3 +214,18 @@ CREATE TABLE IF NOT EXISTS images (
     data        BYTEA NOT NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- --- Control questions ------------------------------------------------------------------
+
+-- A control is an attention check, a calibration anchor or an AI-assistance check. Which questions are controls, and the signals of AI-assisted answers (answer_key.ai_signal), stay on the server and are never rendered to candidates.
+ALTER TABLE questions ADD COLUMN IF NOT EXISTS control TEXT CHECK (control IN ('attention', 'anchor', 'ai_check'));
+
+-- Control settings belong to a blueprint version. Attention and AI-assistance checks are drawn at one per control_every regular questions (at least one); every anchor in anchor_ids is included in every attempt. No control is placed before control_earliest, which is never below 5.
+ALTER TABLE blueprint_versions ADD COLUMN IF NOT EXISTS control_types TEXT[] NOT NULL DEFAULT '{}' CHECK (control_types <@ ARRAY['attention', 'ai_check']);
+ALTER TABLE blueprint_versions ADD COLUMN IF NOT EXISTS control_every INTEGER CHECK (control_every IS NULL OR control_every BETWEEN 2 AND 200);
+ALTER TABLE blueprint_versions ADD COLUMN IF NOT EXISTS control_earliest INTEGER NOT NULL DEFAULT 5 CHECK (control_earliest BETWEEN 5 AND 200);
+ALTER TABLE blueprint_versions ADD COLUMN IF NOT EXISTS anchor_ids INTEGER[] NOT NULL DEFAULT '{}';
+
+-- Snapshot of each attempt question's control type. Unscored controls (attention and AI-assistance checks) are excluded from the attempt's score and maximum.
+ALTER TABLE attempt_questions ADD COLUMN IF NOT EXISTS control TEXT;
+ALTER TABLE attempt_questions ADD COLUMN IF NOT EXISTS scored BOOLEAN NOT NULL DEFAULT TRUE;

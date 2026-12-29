@@ -29,6 +29,7 @@ The examples below are placeholders that illustrate the format only; never base 
 | `prompt` | yes | Plain text. Newlines are preserved and HTML is escaped. |
 | `roles` | yes | List of role slugs |
 | `area` | yes | Area slug (see above) |
+| `control` | no | `attention`, `anchor` or `ai_check` (see Control questions) |
 | `level` | no | e.g. `Entry-Level`, `Junior`, `Senior` (default `Any`) |
 | `points` | no | Default 1 |
 | `time_limit_seconds` | no | 10–7200. Overrides the exam's per-question default |
@@ -89,6 +90,31 @@ A matching left item uses the same object form, for example `"pairs": [[{"text":
 - **Formats:** PNG, JPEG and WebP, identified by their content, not the file extension. SVG is rejected. The limits are `IMAGE_MAX_BYTES` per image (default 1 MiB) and `IMAGE_MAX_QUESTION_BYTES` per question (default 4 MiB).
 - **Confidentiality:** images are as sensitive as prompts. They are stored in the database under a hash of their content, the original file name is discarded, and descriptive metadata (PNG text chunks, JPEG EXIF, XMP and comments, WebP EXIF and XMP) is removed. Candidates receive images only through a link that is unique to their attempt and works only while the question is on screen. Never put question images under `app/static/`, which is public.
 - **Accessibility:** images scale to the screen width. For a question that depends on fine visual detail, record a text alternative in the rubric or reviewer notes for candidates who need an accommodation.
+
+## Control questions
+
+A question can be marked as a control with `"control"`. Controls render exactly like other questions, so candidates can't tell them apart.
+
+| `control` | Kinds | Scored | Reported to reviewers as |
+|---|---|---|---|
+| `attention` | multiple choice, matching | no | passed or failed (a flag when failed or unanswered) |
+| `anchor` | any | yes | its score, also totaled separately as the anchor score |
+| `ai_check` | multiple choice, short answer | no | a flag when the answer shows a configured signal |
+
+An AI-assistance check also needs `ai_signal`: the zero-based indexes of options whose choice suggests AI assistance, or phrases whose presence in a short answer does (case-insensitive).
+
+```json
+{"id": "example-ctl-001", "kind": "multiple_choice", "roles": ["data-analyst"],
+ "control": "ai_check",
+ "prompt": "Example prompt only.",
+ "options": ["Option A", "Option B", "Option C"],
+ "correct": [0],
+ "ai_signal": {"options": [2]}}
+```
+
+Control questions are drawn only into control slots, never into ordinary blueprint allocations. An exam's blueprint sets how many attention and AI-assistance checks it gets (one per N questions, at least one), which calibration anchors every candidate receives, and the earliest position for any control, which can't be lower than 5. Controls count toward the exam's question total and time limit.
+
+> **Keep controls private.** Which questions are controls, and their signals, are as sensitive as answer keys. Keep them in private banks only, rotate them regularly, and retire any that are exposed. Results are advisory and never reject a candidate on their own. Attention checks must be unambiguous for every candidate, including candidates who use assistive technology. AI-assistance checks must not rely on text that is visually hidden but read by screen readers, or on any other technique that disadvantages them.
 
 ## Editing questions that are already in use
 

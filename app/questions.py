@@ -18,6 +18,9 @@ from psycopg2.extras import Json
 from . import images as image_store
 
 KINDS = ("multiple_choice", "short_answer", "matching")
+# Control question types. Attention and AI-assistance checks are reported as flags and never scored; anchors are scored.
+CONTROLS = ("attention", "anchor", "ai_check")
+UNSCORED_CONTROLS = ("attention", "ai_check")
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -182,6 +185,7 @@ def normalize_bank(data, load_image=None):
             out["payload"], out["answer_key"] = _KIND_BUILDERS[kind](q, refs)
             if q.get("image") is not None:
                 out["payload"]["image"] = refs(q["image"], "image")
+            out["control"] = _control(q, kind, out["answer_key"])
         except ValueError as exc:
             errors.append(f"{where}: {exc}")
             continue
@@ -191,6 +195,67 @@ def normalize_bank(data, load_image=None):
     if errors:
         raise ImportErrorList(errors)
     return roles, questions, areas
+
+
+def _control(q, kind, answer_key):
+    """Validate the optional control marking. AI-assistance signals are added to the (server-only) answer key."""
+    control = q.get("control")
+    if control is None:
+        if "ai_signal" in q:
+            raise ValueError('\'ai_signal\' is only used with "control": "ai_check"')
+        return None
+    if control not in CONTROLS:
+        raise ValueError(f"'control' must be one of {', '.join(CONTROLS)}")
+    if control == "attention" and kind == "short_answer":
+        raise ValueError("attention checks must be multiple choice or matching, so they are graded automatically")
+    if control != "ai_check":
+        return control
+    signal = q.get("ai_signal")
+    if kind == "multiple_choice":
+        indexes = signal.get("options") if isinstance(signal, dict) else None
+        count = len(q["options"])
+        if (
+            not isinstance(indexes, list)
+            or not indexes
+            or not all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < count for i in indexes)
+        ):
+            raise ValueError(
+                "'ai_signal.options' must list the zero-based indexes of options that suggest AI assistance"
+            )
+        answer_key["ai_signal"] = {"options": sorted({f"o{i}" for i in indexes})}
+    elif kind == "short_answer":
+        phrases = signal.get("phrases") if isinstance(signal, dict) else None
+        if not isinstance(phrases, list) or not phrases or not all(isinstance(p, str) and p.strip() for p in phrases):
+            raise ValueError("'ai_signal.phrases' must list phrases whose presence suggests AI assistance")
+        answer_key["ai_signal"] = {"phrases": [p.strip() for p in phrases]}
+    else:
+        raise ValueError("AI-assistance checks must be multiple choice or short answer")
+    return control
+
+
+def control_result(control, kind, payload, answer_key, response, auto_score, points):
+    """Reviewer-facing outcome of a control question: {"flag": bool, "result": str}. Flags are advisory only."""
+    if control == "attention":
+        if response is None:
+            return {"flag": True, "result": "not answered"}
+        passed = auto_score is not None and Decimal(str(auto_score)) == Decimal(str(points))
+        return {"flag": not passed, "result": "passed" if passed else "failed"}
+    if control == "ai_check":
+        if response is None:
+            return {"flag": False, "result": "not answered"}
+        signal = answer_key.get("ai_signal", {})
+        if kind == "multiple_choice":
+            texts = {o["id"]: o["text"] for o in payload["options"]}
+            hits = [texts[c] for c in response.get("choices", []) if c in signal.get("options", [])]
+        else:
+            answer = response.get("text", "").casefold()
+            hits = [p for p in signal.get("phrases", []) if p.casefold() in answer]
+        if hits:
+            return {"flag": True, "result": "signal observed: " + "; ".join(hits)}
+        return {"flag": False, "result": "no signal"}
+    if control == "anchor":
+        return {"flag": False, "result": "scored normally"}
+    return None
 
 
 def _item(value, field, refs):
@@ -311,8 +376,9 @@ def upsert_bank(cur, roles, questions, areas=()):
     for q in questions:
         cur.execute(
             "INSERT INTO questions (external_id, kind, prompt, area_id, category, level, points, "
-            "time_limit_seconds, payload, answer_key) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "time_limit_seconds, payload, answer_key, control) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (external_id) DO UPDATE SET kind = EXCLUDED.kind, prompt = EXCLUDED.prompt, "
+            "control = EXCLUDED.control, "
             "area_id = EXCLUDED.area_id, category = EXCLUDED.category, level = EXCLUDED.level, points = EXCLUDED.points, "
             "time_limit_seconds = EXCLUDED.time_limit_seconds, payload = EXCLUDED.payload, "
             "answer_key = EXCLUDED.answer_key, updated_at = now() RETURNING id",
@@ -327,6 +393,7 @@ def upsert_bank(cur, roles, questions, areas=()):
                 q["time_limit_seconds"],
                 Json(q["payload"]),
                 Json(q["answer_key"]),
+                q.get("control"),
             ),
         )
         qid = cur.fetchone()["id"]
@@ -509,6 +576,9 @@ def question_from_form(form, kind):
     prompt_image = _form_image(form, "image_")
     if prompt_image:
         q["image"] = prompt_image
+    control = (form.get("control") or "").strip()
+    if control:
+        q["control"] = control
     if kind == "multiple_choice":
         options, correct = [], []
         for i, line in enumerate(_lines(form.get("options"))):
@@ -517,6 +587,10 @@ def question_from_form(form, kind):
                 line = line[1:].strip()
             options.append(_with_image(line, form, i))
         q.update(options=options, correct=correct, multiple=form.get("multiple") == "on")
+        if control == "ai_check":
+            texts = [o["text"] if isinstance(o, dict) else o for o in options]
+            # Unknown lines map to -1, which normalize_bank() reports as an error.
+            q["ai_signal"] = {"options": [texts.index(t) if t in texts else -1 for t in _lines(form.get("ai_signal"))]}
     elif kind == "matching":
         pairs = []
         for i, line in enumerate(_lines(form.get("pairs"))):
@@ -526,6 +600,8 @@ def question_from_form(form, kind):
     else:
         max_length = _num(form.get("max_length"), int)
         q.update(rubric=form.get("rubric") or "", max_length=2000 if max_length is None else max_length)
+        if control == "ai_check":
+            q["ai_signal"] = {"phrases": _lines(form.get("ai_signal"))}
     return q
 
 
@@ -535,6 +611,13 @@ def question_to_form(row):
     out = {k: row[k] for k in ("external_id", "kind", "prompt", "level", "time_limit_seconds")}
     out["area"] = row.get("area_slug", "")
     out["points"] = f"{row['points']:g}"
+    out["control"] = row.get("control") or ""
+    signal = key.get("ai_signal", {})
+    if "options" in signal:
+        texts = {o["id"]: o["text"] for o in payload["options"]}
+        out["ai_signal"] = "\n".join(texts[i] for i in signal["options"])
+    elif "phrases" in signal:
+        out["ai_signal"] = "\n".join(signal["phrases"])
     if payload.get("image"):
         out["image_sha"], out["image_alt"] = payload["image"]["sha"], payload["image"]["alt"]
     for i, item in enumerate(payload.get("options", payload.get("left", []))):

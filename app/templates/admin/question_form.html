@@ -88,6 +88,23 @@
   </fieldset>
   {% endif %}
 
+  <fieldset>
+    <legend>Control question</legend>
+    <label>Type
+      <select name="control">
+        {% for value, label in [('', 'Not a control'), ('attention', 'Attention check (not scored)'), ('anchor', 'Calibration anchor (scored)'), ('ai_check', 'AI-assistance check (not scored)')] %}
+          <option value="{{ value }}" {{ 'selected' if (form.control or '') == value }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% if form.kind != 'matching' %}
+    <label>AI-assistance signals (AI-assistance checks only; {{ 'copy each option that suggests AI assistance, one per line' if form.kind == 'multiple_choice' else 'one phrase per line; a match is case-insensitive' }})
+      <textarea name="ai_signal" rows="2">{{ form.ai_signal or '' }}</textarea>
+    </label>
+    {% endif %}
+    <p class="muted small">Candidates can't tell controls apart from other questions. Keep control questions and their signals out of public files.</p>
+  </fieldset>
+
   <div class="grid-3">
     <label>Area
       <select name="area" required>

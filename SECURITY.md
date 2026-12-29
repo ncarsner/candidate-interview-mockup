@@ -28,6 +28,8 @@ This repository is public, so the design assumes attackers can read all of the c
 | CSV/formula injection | Exported cells that start with `= + - @` are prefixed with `'`. |
 | Email header injection | Control characters are stripped from names and titles. Python's `EmailMessage` rejects CR/LF in headers, and lines that don't parse as an email address are rejected before anything is sent. Emails are plain text only. |
 | Lost or leaked links | "New link" / "Re-send" rotates the token hash, so the old link stops working immediately. The identity binding is kept. |
+| Image leaks or unsafe images | Question images are stored in the database, never under `static/`. Their stored names are content hashes, and descriptive metadata is stripped on upload, so neither a name nor embedded text can reveal an answer. Candidates fetch images only by tokens unique to their attempt, and only while that question is on screen. Only PNG, JPEG and WebP are accepted, identified by their content; SVG is rejected. Image responses carry an exact content type, `nosniff`, a generic file name, `Cache-Control: no-store` and `default-src 'none'`. |
+| Identifying control questions | Control questions render with the same markup, timing, shuffling and opaque ids as every other question. Which questions are controls, and the signals that suggest AI assistance, are stored only in private banks and the database and never reach candidate pages. Candidates are told only that the exam includes quality checks. |
 | Retroactive grading changes | Each attempt keeps a frozen copy of its questions (prompt, options, answer key, points). Editing or re-importing the bank never changes what a candidate saw or how they were scored. |
 | Over-retention of personal data | `RETENTION_DAYS` purges invites, attempts, answers and candidate activity-log entries. The compose `maintenance` service runs this daily. Admins can erase a single candidate at any time. |
 | Rate-limit bypass across workers | Counters live in Redis, which compose sets up, so the limits apply to every worker and container. If Redis goes down the app keeps serving instead of failing exams. |
@@ -37,6 +39,8 @@ This repository is public, so the design assumes attackers can read all of the c
 ## What the integrity signals are (and aren't)
 
 Tab switches, window blur and pastes are recorded in the attempt's activity log for reviewers. They're **informational only**. Nothing is penalized automatically, and candidates are told up front that these events are noted. This isn't proctoring, and it can't stop someone from using a second device.
+
+Control question results (failed attention checks, observed AI-assistance signals) are advisory in the same way. They're shown to reviewers next to the answers and never reject or score down a candidate automatically. Attention and AI-assistance checks are excluded from the score.
 
 ## Operator checklist
 

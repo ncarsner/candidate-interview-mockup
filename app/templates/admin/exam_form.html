@@ -49,6 +49,23 @@
       </tbody>
     </table>
   </fieldset>
+  <fieldset>
+    <legend>Control questions (optional)</legend>
+    <p class="muted small">Controls look exactly like other questions and count toward the question total and time. Attention and AI-assistance checks are drawn from the role's control questions and are not scored; their results are advisory flags for reviewers. Calibration anchors are scored, and every candidate gets all selected anchors. Controls never appear before question {{ min_control_position }}.</p>
+    <div class="row">
+      <label class="choice"><input type="checkbox" name="control_types" value="attention" {{ 'checked' if 'attention' in controls.control_types }}> Attention checks</label>
+      <label class="choice"><input type="checkbox" name="control_types" value="ai_check" {{ 'checked' if 'ai_check' in controls.control_types }}> AI-assistance checks</label>
+    </div>
+    <div class="grid-3">
+      <label>One check per this many questions <input type="number" name="control_every" min="2" max="200" value="{{ controls.control_every or '' }}" placeholder="e.g. 10"></label>
+      <label>Earliest position <input type="number" name="control_earliest" min="{{ min_control_position }}" max="200" value="{{ controls.control_earliest }}"></label>
+    </div>
+    <label>Calibration anchors
+      <select name="anchor_ids" multiple size="4">
+        {% for a in anchors %}<option value="{{ a.id }}" {{ 'selected' if a.id in controls.anchor_ids }}>{{ a.external_id }} ({{ a.roles|select|join(', ') }}): {{ a.prompt|truncate(60) }}</option>{% else %}<option disabled>No active anchor questions</option>{% endfor %}
+      </select>
+    </label>
+  </fieldset>
   <label class="choice"><input type="checkbox" name="active" {{ 'checked' if exam.active }}> Active (candidates can start)</label>
   <button class="button primary">Save exam</button>
 </form>

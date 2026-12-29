@@ -23,7 +23,15 @@ from flask import (
 
 from .auth import enabled_providers, is_admin_email
 from .db import audit, cursor
-from .exams import ORDERINGS, check_blueprint, expire_overdue, load_blueprint
+from .exams import (
+    MIN_CONTROL_POSITION,
+    ORDERINGS,
+    check_blueprint,
+    check_controls,
+    control_count,
+    expire_overdue,
+    load_blueprint,
+)
 from .images import SHA_RE, ImageError, image_response
 from .images import prepare as prepare_image
 from .images import store as store_image
@@ -32,6 +40,7 @@ from .questions import (
     KINDS,
     ImportErrorList,
     build_presentation,
+    control_result,
     editor_items,
     normalize_bank,
     question_from_form,
@@ -112,7 +121,7 @@ def questions():
         cur.execute("SELECT * FROM roles ORDER BY name")
         roles = cur.fetchall()
         cur.execute(
-            "SELECT q.id, q.external_id, q.kind, q.prompt, ar.name AS area_name, q.level, q.points, "
+            "SELECT q.id, q.external_id, q.kind, q.control, q.prompt, ar.name AS area_name, q.level, q.points, "
             "q.time_limit_seconds, q.active, "
             "array_agg(r.slug ORDER BY r.slug) AS roles FROM questions q JOIN areas ar ON ar.id = q.area_id "
             "LEFT JOIN question_roles qr ON qr.question_id = q.id LEFT JOIN roles r ON r.id = qr.role_id "
@@ -315,12 +324,33 @@ def _exam_from_form(form, errors):
     if form.get("default_question_seconds") and exam["default_question_seconds"] is None:
         errors.append("Per-question time must be 10-7200 seconds, or blank for none.")
     exam["allocations"] = _allocations_from_form(form, errors)
-    exam["question_count"] = sum(a["count"] for a in exam["allocations"])
+    exam["controls"] = _controls_from_form(form, errors)
+    regular = sum(a["count"] for a in exam["allocations"])
+    exam["question_count"] = regular + control_count(regular, exam["controls"])
     if not exam["allocations"]:
         errors.append("Add at least one allocation with a question count.")
-    elif exam["question_count"] > 200:
+    elif regular > 200:
         errors.append("An exam can draw at most 200 questions in total.")
     return exam
+
+
+CONTROL_FIELDS = ("control_types", "control_every", "control_earliest", "anchor_ids")
+
+
+def _controls_from_form(form, errors):
+    controls = {
+        "control_types": [t for t in ("attention", "ai_check") if t in form.getlist("control_types")],
+        "control_every": _int(form.get("control_every"), 2, 200),
+        "control_earliest": _int(form.get("control_earliest"), MIN_CONTROL_POSITION, 200),
+        "anchor_ids": sorted({n for v in form.getlist("anchor_ids") if (n := _int(v, 1, 2**31 - 1))}),
+    }
+    if (form.get("control_every") or "").strip() and controls["control_every"] is None:
+        errors.append("Control frequency must be one per 2-200 questions.")
+    if controls["control_earliest"] is None:
+        if (form.get("control_earliest") or "").strip():
+            errors.append(f"Controls can't appear before question {MIN_CONTROL_POSITION}.")
+        controls["control_earliest"] = MIN_CONTROL_POSITION
+    return controls
 
 
 def _allocations_from_form(form, errors):
@@ -346,26 +376,43 @@ def _allocations_from_form(form, errors):
     return allocations
 
 
-def _same_blueprint(blueprint, ordering, allocations):
-    if blueprint is None or blueprint["ordering"] != ordering:
+def _same_blueprint(blueprint, data):
+    if blueprint is None or blueprint["ordering"] != data["ordering"]:
+        return False
+    controls = {f: blueprint[f] for f in CONTROL_FIELDS}
+    if not data["controls"]["control_types"]:
+        controls["control_every"] = data["controls"]["control_every"]  # ignored while no drawn controls are enabled
+    if controls != data["controls"]:
         return False
     fields = ("area_ids", "kinds", "levels", "count")
     return [tuple(a[f] for f in fields) for a in blueprint["allocations"]] == [
-        tuple(a[f] for f in fields) for a in allocations
+        tuple(a[f] for f in fields) for a in data["allocations"]
     ]
 
 
-def _save_blueprint(cur, exam_id, current, ordering, allocations):
-    """Create a new blueprint version unless the composition is unchanged. Returns the version id."""
-    if _same_blueprint(current, ordering, allocations):
+def _save_blueprint(cur, exam_id, current, data):
+    """Create a new blueprint version unless the composition or control settings are unchanged. Returns the version id."""
+    if _same_blueprint(current, data):
         return current["id"]
+    c = data["controls"]
     cur.execute(
-        "INSERT INTO blueprint_versions (exam_id, version, ordering, created_by) "
-        "SELECT %s, coalesce(max(version), 0) + 1, %s, %s FROM blueprint_versions WHERE exam_id = %s RETURNING id",
-        (exam_id, ordering, g.admin_email, exam_id),
+        "INSERT INTO blueprint_versions (exam_id, version, ordering, control_types, control_every, control_earliest, "
+        "anchor_ids, created_by) "
+        "SELECT %s, coalesce(max(version), 0) + 1, %s, %s, %s, %s, %s, %s FROM blueprint_versions WHERE exam_id = %s "
+        "RETURNING id",
+        (
+            exam_id,
+            data["ordering"],
+            c["control_types"],
+            c["control_every"],
+            c["control_earliest"],
+            c["anchor_ids"],
+            g.admin_email,
+            exam_id,
+        ),
     )
     blueprint_id = cur.fetchone()["id"]
-    for a in allocations:
+    for a in data["allocations"]:
         cur.execute(
             "INSERT INTO blueprint_allocations (blueprint_id, position, area_ids, kinds, levels, count) "
             "VALUES (%s, %s, %s, %s, %s, %s)",
@@ -375,12 +422,36 @@ def _save_blueprint(cur, exam_id, current, ordering, allocations):
     return blueprint_id
 
 
-def _exam_form(exam, roles, areas, status=200):
+def _anchor_choices(cur):
+    cur.execute(
+        "SELECT q.id, q.external_id, q.prompt, array_agg(r.name ORDER BY r.name) AS roles FROM questions q "
+        "LEFT JOIN question_roles qr ON qr.question_id = q.id LEFT JOIN roles r ON r.id = qr.role_id "
+        "WHERE q.control = 'anchor' AND q.active GROUP BY q.id ORDER BY q.external_id"
+    )
+    return cur.fetchall()
+
+
+def _exam_form(cur, exam, roles, areas, status=200):
     allocations = list(exam.get("allocations") or [])
     blank = {"area_ids": [], "kinds": [], "levels": [], "count": None}
     rows = (allocations + [blank] * 3)[: max(len(allocations) + 3, 4)][:MAX_ALLOCATIONS]
+    controls = exam.get("controls") or {
+        "control_types": [],
+        "control_every": None,
+        "control_earliest": MIN_CONTROL_POSITION,
+        "anchor_ids": [],
+    }
     page = render_template(
-        "admin/exam_form.html", exam=exam, rows=rows, roles=roles, areas=areas, kinds=KINDS, orderings=ORDERINGS
+        "admin/exam_form.html",
+        exam=exam,
+        rows=rows,
+        controls=controls,
+        anchors=_anchor_choices(cur),
+        min_control_position=MIN_CONTROL_POSITION,
+        roles=roles,
+        areas=areas,
+        kinds=KINDS,
+        orderings=ORDERINGS,
     )
     return page, status
 
@@ -407,10 +478,13 @@ def edit_exam(exam_id=None):
             blueprint = load_blueprint(cur, exam["blueprint_id"]) if exam["blueprint_id"] else None
         if request.method == "GET":
             if exam is None:
-                return _exam_form({"active": True, "ordering": "grouped"}, roles, areas)
+                return _exam_form(cur, {"active": True, "ordering": "grouped"}, roles, areas)
             ordering = blueprint["ordering"] if blueprint else "grouped"
             allocations = blueprint["allocations"] if blueprint else []
-            return _exam_form({**exam, "ordering": ordering, "allocations": allocations}, roles, areas)
+            controls = {f: blueprint[f] for f in CONTROL_FIELDS} if blueprint else None
+            return _exam_form(
+                cur, {**exam, "ordering": ordering, "allocations": allocations, "controls": controls}, roles, areas
+            )
 
         errors = []
         data = _exam_from_form(request.form, errors)
@@ -428,10 +502,12 @@ def edit_exam(exam_id=None):
                     "The allocations overlap and share too few questions to fill all of them at once. "
                     "Lower a count or narrow an allocation."
                 )
+            regular = sum(a["count"] for a in data["allocations"])
+            errors += check_controls(cur, data["role_id"], regular, data["controls"])
         if errors:
             for e in errors:
                 flash(e, "error")
-            return _exam_form({**(exam or {}), **data}, roles, areas, 400)
+            return _exam_form(cur, {**(exam or {}), **data}, roles, areas, 400)
 
         cols = ("title", "role_id", "instructions", "question_count", "time_limit_minutes", "default_question_seconds")
         values = tuple(data[c] for c in cols)
@@ -449,7 +525,7 @@ def edit_exam(exam_id=None):
                 (*values, data["active"], g.admin_email),
             )
             exam_id = cur.fetchone()["id"]
-        blueprint_id = _save_blueprint(cur, exam_id, blueprint, data["ordering"], data["allocations"])
+        blueprint_id = _save_blueprint(cur, exam_id, blueprint, data)
         audit(cur, g.admin_email, "exam_saved", detail={"exam_id": exam_id, "blueprint_id": blueprint_id})
     flash("Exam saved.", "ok")
     return redirect(url_for("admin.exam", exam_id=exam_id))
@@ -466,13 +542,27 @@ def exam(exam_id):
         exam = cur.fetchone() or abort(404)
         blueprint = load_blueprint(cur, exam["blueprint_id"]) if exam["blueprint_id"] else None
         allocations, feasible = _allocation_report(cur, exam["role_id"], blueprint["allocations"] if blueprint else [])
+        controls = None
+        if blueprint and (blueprint["control_types"] or blueprint["anchor_ids"]):
+            regular = sum(a["count"] for a in blueprint["allocations"])
+            problems = check_controls(cur, exam["role_id"], regular, blueprint)
+            cur.execute(
+                "SELECT external_id FROM questions WHERE id = ANY(%s) ORDER BY external_id", (blueprint["anchor_ids"],)
+            )
+            controls = {
+                **{f: blueprint[f] for f in CONTROL_FIELDS},
+                "count": control_count(regular, blueprint),
+                "anchors": [r["external_id"] for r in cur.fetchall()],
+                "problems": problems,
+            }
+            feasible = feasible and not problems
         cur.execute("SELECT id, name FROM areas")
         area_names = {a["id"]: a["name"] for a in cur.fetchall()}
         cur.execute(
             "SELECT i.id, i.email, i.candidate_name, i.expires_at, i.revoked_at, i.created_at, i.emailed_at, "
             "i.expires_at < now() AS expired, a.id AS attempt_id, a.status, a.reviewed_at, "
             "(SELECT sum(coalesce(aq.manual_score, aq.auto_score)) FROM attempt_questions aq "
-            " WHERE aq.attempt_id = a.id) AS score, a.max_score "
+            " WHERE aq.attempt_id = a.id AND aq.scored) AS score, a.max_score "
             "FROM invites i LEFT JOIN attempts a ON a.invite_id = i.id WHERE i.exam_id = %s "
             "ORDER BY i.created_at DESC",
             (exam_id,),
@@ -484,6 +574,7 @@ def exam(exam_id):
         blueprint=blueprint,
         allocations=allocations,
         feasible=feasible,
+        controls=controls,
         area_names=area_names,
         invites=invites,
         ttl=current_app.config["INVITE_TTL_DAYS"],
@@ -675,10 +766,41 @@ def _describe(kind, payload, answer_key, response):
     return view
 
 
+def control_summary(items):
+    """Per-attempt control results for review and export. Items need control, kind, payload, answer_key, response, points and score."""
+    summary = {
+        "attention": 0,
+        "attention_passed": 0,
+        "ai_check": 0,
+        "ai_flags": 0,
+        "anchor_score": Decimal(0),
+        "anchor_max": Decimal(0),
+    }
+    for it in items:
+        control = it["control"]
+        if control is None:
+            continue
+        it["control_result"] = control_result(
+            control, it["kind"], it["payload"], it["answer_key"], it["response"], it["score"], it["points"]
+        )
+        if control == "attention":
+            summary["attention"] += 1
+            summary["attention_passed"] += not it["control_result"]["flag"]
+        elif control == "ai_check":
+            summary["ai_check"] += 1
+            summary["ai_flags"] += it["control_result"]["flag"]
+        else:
+            summary["anchor_score"] += it["score"] or 0
+            summary["anchor_max"] += it["points"]
+    return summary
+
+
 def area_subtotals(items):
     """Score, maximum and ungraded count per area, in order of first appearance. Items need area_name, points and score."""
     totals = {}
     for it in items:
+        if not it["scored"]:
+            continue
         t = totals.setdefault(
             it["area_name"], {"area": it["area_name"], "score": Decimal(0), "max": Decimal(0), "pending": 0}
         )
@@ -714,9 +836,11 @@ def attempt(attempt_id):
     for it in items:
         it["view"] = _describe(it["kind"], it["payload"], it["answer_key"], it["response"])
         it["score"] = it["manual_score"] if it["manual_score"] is not None else it["auto_score"]
-    total = sum((it["score"] or 0) for it in items)
-    pending = sum(1 for it in items if it["score"] is None)
+    scored = [it for it in items if it["scored"]]
+    total = sum((it["score"] or 0) for it in scored)
+    pending = sum(1 for it in scored if it["score"] is None)
     subtotals = area_subtotals(items)
+    controls = control_summary(items)
     flags = sum(1 for ev in events if ev["event"].startswith("client_") and ev["event"] != "client_visibility_visible")
     return render_template(
         "admin/attempt.html",
@@ -727,6 +851,7 @@ def attempt(attempt_id):
         pending=pending,
         flags=flags,
         subtotals=subtotals,
+        controls=controls,
     )
 
 
@@ -735,7 +860,7 @@ def attempt(attempt_id):
 def grade(attempt_id):
     with cursor() as cur:
         cur.execute(
-            "SELECT aq.position, aq.points FROM attempt_questions aq "
+            "SELECT aq.position, aq.points, aq.scored FROM attempt_questions aq "
             "JOIN attempts a ON a.id = aq.attempt_id WHERE aq.attempt_id = %s AND a.status <> 'in_progress'",
             (attempt_id,),
         )
@@ -746,6 +871,8 @@ def grade(attempt_id):
             raw = (request.form.get(f"score-{r['position']}") or "").strip()
             note = (request.form.get(f"note-{r['position']}") or "").strip()[:2000]
             score = None
+            if raw and not r["scored"]:
+                raw = ""  # unscored controls take notes only
             if raw:
                 try:
                     score = Decimal(raw)
@@ -782,8 +909,8 @@ def export_results(exam_id):
             "SELECT a.id, i.email, i.candidate_name, a.status, a.started_at, a.submitted_at, a.max_score, "
             "a.reviewed_at, b.version AS blueprint_version, "
             "(SELECT sum(coalesce(aq.manual_score, aq.auto_score)) FROM attempt_questions aq "
-            " WHERE aq.attempt_id = a.id) AS score, "
-            "(SELECT count(*) FROM attempt_questions aq WHERE aq.attempt_id = a.id "
+            " WHERE aq.attempt_id = a.id AND aq.scored) AS score, "
+            "(SELECT count(*) FROM attempt_questions aq WHERE aq.attempt_id = a.id AND aq.scored "
             " AND aq.manual_score IS NULL AND aq.auto_score IS NULL) AS ungraded "
             "FROM attempts a JOIN invites i ON i.id = a.invite_id "
             "LEFT JOIN blueprint_versions b ON b.id = a.blueprint_id WHERE a.exam_id = %s ORDER BY a.started_at",
@@ -791,7 +918,8 @@ def export_results(exam_id):
         )
         rows = cur.fetchall()
         cur.execute(
-            "SELECT aq.attempt_id, aq.area_name, aq.points, coalesce(aq.manual_score, aq.auto_score) AS score "
+            "SELECT aq.attempt_id, aq.area_name, aq.points, aq.scored, aq.control, aq.kind, aq.payload, "
+            "aq.answer_key, aq.response, coalesce(aq.manual_score, aq.auto_score) AS score "
             "FROM attempt_questions aq JOIN attempts a ON a.id = aq.attempt_id WHERE a.exam_id = %s "
             "ORDER BY aq.attempt_id, aq.position",
             (exam_id,),
@@ -800,7 +928,7 @@ def export_results(exam_id):
         for item in cur.fetchall():
             by_attempt.setdefault(item["attempt_id"], []).append(item)
         audit(cur, g.admin_email, "results_exported", detail={"exam_id": exam_id})
-    areas = sorted({item["area_name"] for items in by_attempt.values() for item in items})
+    areas = sorted({item["area_name"] for items in by_attempt.values() for item in items if item["scored"]})
     buf = io.StringIO()
     w = csv.writer(buf)
     cols = [
@@ -815,14 +943,32 @@ def export_results(exam_id):
         "reviewed_at",
         "blueprint_version",
     ]
-    w.writerow(cols + [f"{label}: {area}" for area in areas for label in ("score", "max")])
+    control_cols = [
+        "attention_checks_passed",
+        "attention_checks",
+        "ai_assistance_flags",
+        "ai_assistance_checks",
+        "anchor_score",
+        "anchor_max",
+    ]
+    w.writerow(cols + control_cols + [f"{label}: {area}" for area in areas for label in ("score", "max")])
     for r in rows:
-        subtotals = {t["area"]: t for t in area_subtotals(by_attempt.get(r["id"], []))}
+        items = by_attempt.get(r["id"], [])
+        subtotals = {t["area"]: t for t in area_subtotals(items)}
+        ctl = control_summary(items)
+        control_values = [
+            ctl["attention_passed"],
+            ctl["attention"],
+            ctl["ai_flags"],
+            ctl["ai_check"],
+            ctl["anchor_score"],
+            ctl["anchor_max"],
+        ]
         per_area = []
         for area in areas:
             t = subtotals.get(area)
             per_area += [t["score"], t["max"]] if t else ["", ""]
-        w.writerow([_csv_safe(v) for v in [r[c] for c in cols] + per_area])
+        w.writerow([_csv_safe(v) for v in [r[c] for c in cols] + control_values + per_area])
     return Response(
         buf.getvalue(),
         mimetype="text/csv",
