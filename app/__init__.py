@@ -11,7 +11,7 @@ from . import admin, auth, candidate
 from .config import Config
 from .db import cursor, init_pool, init_schema
 from .exams import expire_overdue
-from .questions import ImportErrorList, normalize_bank, upsert_bank
+from .questions import ImportErrorList, bank_image_loader, normalize_bank, upsert_bank
 from .retention import run_retention
 from .security import csrf, limiter, set_security_headers
 
@@ -95,12 +95,12 @@ def _register_cli(app):
     @app.cli.command("import-questions")
     @click.argument("path", type=click.Path(exists=True, dir_okay=False))
     def import_questions_command(path):
-        """Import a question bank JSON file (upserts by question id)."""
+        """Import a question bank JSON file (upserts by question id). Image paths are relative to the bank file."""
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         try:
             with cursor() as cur:
-                counts = upsert_bank(cur, *normalize_bank(data))
+                counts = upsert_bank(cur, *normalize_bank(data, load_image=bank_image_loader(path)))
         except ImportErrorList as exc:
             for err in exc.errors:
                 click.echo(f"error: {err}", err=True)

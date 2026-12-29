@@ -30,18 +30,19 @@
       </span>
     </header>
     <div class="prompt">{{ it.prompt }}</div>
+    {% if it.view.image %}<figure class="q-figure"><img class="q-image" src="{{ it.view.image.url }}" alt="{{ it.view.image.alt }}"></figure>{% endif %}
 
     {% if it.kind == 'multiple_choice' %}
       <ul class="options">
         {% for o in it.view.options %}
-          <li class="{{ 'correct' if o.correct }} {{ 'chosen' if o.chosen }}">{{ o.text }}{% if o.correct %} ✓{% endif %}{% if o.chosen %} ← chosen{% endif %}</li>
+          <li class="{{ 'correct' if o.correct }} {{ 'chosen' if o.chosen }}">{% if o.image %}<img class="q-image q-image-item" src="{{ o.image.url }}" alt="{{ o.image.alt }}">{% endif %}{{ o.text }}{% if o.correct %} ✓{% endif %}{% if o.chosen %} ← chosen{% endif %}</li>
         {% endfor %}
       </ul>
     {% elif it.kind == 'matching' %}
       <table class="data">
         <thead><tr><th>Item</th><th>Expected</th><th>Given</th></tr></thead>
         {% for p in it.view.pairs %}
-          <tr class="{{ 'ok' if p.ok else 'bad' }}"><td>{{ p.left }}</td><td>{{ p.expected }}</td><td>{{ p.given }}</td></tr>
+          <tr class="{{ 'ok' if p.ok else 'bad' }}"><td>{% if p.image %}<img class="q-image q-image-item" src="{{ p.image.url }}" alt="{{ p.image.alt }}">{% endif %}{{ p.left }}</td><td>{{ p.expected }}</td><td>{{ p.given }}</td></tr>
         {% endfor %}
       </table>
     {% else %}

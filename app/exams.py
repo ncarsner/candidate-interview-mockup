@@ -249,6 +249,18 @@ def current_question(cur, attempt_id, actor):
         return attempt, row
 
 
+def served_question(cur, attempt_id):
+    """The question on screen now (served, unanswered and within its deadline), without serving a new one or changing any state."""
+    cur.execute(
+        "SELECT aq.* FROM attempt_questions aq JOIN attempts a ON a.id = aq.attempt_id "
+        "WHERE aq.attempt_id = %s AND a.status = 'in_progress' AND aq.served_at IS NOT NULL "
+        "AND aq.answered_at IS NULL AND NOT aq.timed_out AND now() <= aq.deadline_at + %s "
+        "ORDER BY aq.position LIMIT 1",
+        (attempt_id, _grace()),
+    )
+    return cur.fetchone()
+
+
 def _time_out(cur, row):
     cur.execute(
         "UPDATE attempt_questions SET timed_out = TRUE, auto_score = %s WHERE attempt_id = %s AND position = %s",

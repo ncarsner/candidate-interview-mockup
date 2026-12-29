@@ -3,7 +3,7 @@
 A small, security-focused web app for first-round, take-home-style technical screening exams. It follows [Flask Vibe](https://www.flaskvibe.com) conventions: Flask, PostgreSQL through raw parameterized `psycopg2`, Jinja templates, vanilla JS, and no ORM or build step.
 
 - **Role-specific exam blueprints.** Tag questions with roles, a managed assessment area and a level. An exam's blueprint lists allocations (area, optional type, optional level, count), and every attempt draws exactly that many distinct questions per allocation, grouped by allocation or shuffled. The editor checks the pool can fill the blueprint before saving, and changing the blueprint creates a new version while started attempts keep theirs.
-- **Question types.** Multiple choice (single or select-all), matching (with distractors), and short answer (graded by a reviewer against a rubric).
+- **Question types.** Multiple choice (single or select-all), matching (with distractors), and short answer (graded by a reviewer against a rubric). Prompts, options and matching items can include images, which are stored privately in the database and served only to the candidate answering that question.
 - **Timing.** Each exam has an overall limit, and questions can have their own limits. Deadlines are enforced on the server, and questions are shown one at a time with no going back.
 - **Easy access, verified identity.** Each candidate gets a single-use link and confirms their identity with Google, GitHub or your OIDC provider, using the invited email address.
 - **Hiring team SSO.** Admins sign in through your IdP. Admin access comes from an email or domain allowlist.
@@ -28,6 +28,8 @@ To load the real bank, upload it from **Admin → Questions → Import**, or cop
 docker compose cp private/question_bank.json web:/tmp/question_bank.json
 docker compose exec web flask import-questions /tmp/question_bank.json
 ```
+
+A bank that references images by path must be imported with its directory, because image paths are relative to the bank file: `docker compose cp private/. web:/tmp/bank` and then `docker compose exec web flask import-questions /tmp/bank/question_bank.json`. The copy lives in the container's temporary storage only; the images are kept in the database.
 
 Compose runs four services: `web`, `db` (Postgres), `redis` (shared rate-limit counters only) and `maintenance` (the daily retention job). The app listens on `127.0.0.1:8000`. In production, put a TLS-terminating reverse proxy in front of it. With Caddy, `screening.example.com { reverse_proxy 127.0.0.1:8000 }` is enough. Then set `TRUSTED_PROXIES=1` and `PUBLIC_BASE_URL=https://screening.example.com`.
 

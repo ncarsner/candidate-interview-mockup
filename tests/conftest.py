@@ -52,7 +52,7 @@ def db(app):
         with cursor() as cur:
             cur.execute(
                 "TRUNCATE audit_events, attempt_questions, attempts, invites, blueprint_allocations, "
-                "blueprint_versions, exams, question_roles, questions, areas, roles, admins RESTART IDENTITY CASCADE"
+                "blueprint_versions, exams, question_roles, questions, images, areas, roles, admins RESTART IDENTITY CASCADE"
             )
             upsert_bank(cur, *normalize_bank(json.loads(SAMPLE.read_text())))
         yield cursor

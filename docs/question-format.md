@@ -67,6 +67,29 @@ Candidates choose a right-hand item for each left-hand item. Both columns are sh
 
 Short answers are graded by a reviewer, who sees the `rubric`. Candidates never see it.
 
+## Images
+
+The prompt, each multiple-choice option and each left-hand matching item can show an image. Right-hand matching items stay text, because they render in a drop-down that can't show images.
+
+```json
+{"id": "example-img-001", "kind": "multiple_choice", "roles": ["data-analyst"],
+ "prompt": "Example prompt: which shape is shown?",
+ "image": {"path": "images/example-1.png", "alt": "A flat shape outlined in black"},
+ "options": [
+   {"text": "Option A", "image": {"path": "images/example-2.png", "alt": "A small blue shape"}},
+   "Option B"
+ ],
+ "correct": [0]}
+```
+
+A matching left item uses the same object form, for example `"pairs": [[{"text": "Item 1", "image": {...}}, "Answer"], ...]`.
+
+- **Paths** are relative to the bank file and must stay inside its directory, so a bank and its images live together in `private/`. Images are read only by `flask import-questions`. The browser import accepts banks without image paths; attach images to individual questions in the editor instead.
+- **Alt text** is required. Describe what is shown without giving away the answer.
+- **Formats:** PNG, JPEG and WebP, identified by their content, not the file extension. SVG is rejected. The limits are `IMAGE_MAX_BYTES` per image (default 1 MiB) and `IMAGE_MAX_QUESTION_BYTES` per question (default 4 MiB).
+- **Confidentiality:** images are as sensitive as prompts. They are stored in the database under a hash of their content, the original file name is discarded, and descriptive metadata (PNG text chunks, JPEG EXIF, XMP and comments, WebP EXIF and XMP) is removed. Candidates receive images only through a link that is unique to their attempt and works only while the question is on screen. Never put question images under `app/static/`, which is public.
+- **Accessibility:** images scale to the screen width. For a question that depends on fine visual detail, record a text alternative in the rubric or reviewer notes for candidates who need an accommodation.
+
 ## Editing questions that are already in use
 
 Each attempt stores a frozen copy of every question it drew. Editing a question, whether in the browser or by re-importing, only affects attempts that start afterwards. Past attempts keep the exact prompt, options, answer key and points the candidate was given.

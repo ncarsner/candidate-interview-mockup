@@ -16,7 +16,7 @@
   <div class="flash">This question has appeared in {{ used }} attempt{{ 's' if used != 1 }}. Those attempts keep the version the candidate was shown and how it was graded. Your edits apply to new attempts only.</div>
 {% endif %}
 
-<form method="post" class="form">
+<form method="post" class="form" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="kind" value="{{ form.kind }}">
   <label>ID {% if qid %}<span class="muted small">(can't be changed)</span>{% endif %}
@@ -42,6 +42,50 @@
       <textarea name="rubric" rows="4" maxlength="8000">{{ form.rubric or '' }}</textarea>
     </label>
     <label>Maximum answer length (characters) <input type="number" name="max_length" min="1" max="20000" value="{{ form.max_length or 2000 }}"></label>
+  {% endif %}
+
+  <fieldset>
+    <legend>Prompt image (optional)</legend>
+    {% if form.image_sha %}
+      <input type="hidden" name="image_sha" value="{{ form.image_sha }}">
+      <p><img class="q-image q-image-thumb" src="{{ url_for('admin.image', sha=form.image_sha) }}" alt="{{ form.image_alt }}"></p>
+      <label class="choice"><input type="checkbox" name="image_remove"> Remove this image</label>
+    {% endif %}
+    <label>{{ 'Replace with' if form.image_sha else 'Upload' }} a PNG, JPEG or WebP image <input type="file" name="image_file" accept="image/png,image/jpeg,image/webp"></label>
+    <label>Alt text (required with an image; describe what is shown without giving away the answer)
+      <input name="image_alt" value="{{ form.image_alt or '' }}" maxlength="500">
+    </label>
+  </fieldset>
+
+  {% if form.kind != 'short_answer' %}
+  <fieldset>
+    <legend>{{ 'Option' if form.kind == 'multiple_choice' else 'Left-hand item' }} images (optional)</legend>
+    {% if items %}
+      <p class="muted small">Images belong to the line number shown. If you reorder lines, save first, then check the images below.</p>
+      <table class="data">
+        <thead><tr><th>#</th><th>Line</th><th>Image</th><th>Alt text</th></tr></thead>
+        <tbody>
+        {% for it in items %}
+          <tr>
+            <td>{{ it.i + 1 }}</td>
+            <td>{{ it.text }}</td>
+            <td>
+              {% if it.sha %}
+                <input type="hidden" name="item_image_{{ it.i }}_sha" value="{{ it.sha }}">
+                <img class="q-image q-image-thumb" src="{{ url_for('admin.image', sha=it.sha) }}" alt="{{ it.alt }}">
+                <label class="choice"><input type="checkbox" name="item_image_{{ it.i }}_remove"> Remove</label>
+              {% endif %}
+              <input type="file" name="item_image_{{ it.i }}_file" accept="image/png,image/jpeg,image/webp" aria-label="Image for line {{ it.i + 1 }}">
+            </td>
+            <td><input name="item_image_{{ it.i }}_alt" value="{{ it.alt }}" maxlength="500" aria-label="Alt text for line {{ it.i + 1 }}"></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="muted small">Save the question first; then each line can have an image.</p>
+    {% endif %}
+  </fieldset>
   {% endif %}
 
   <div class="grid-3">

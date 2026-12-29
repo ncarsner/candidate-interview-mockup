@@ -204,3 +204,13 @@ WHERE e.blueprint_id IS NULL AND b.exam_id = e.id AND b.version = 1;
 UPDATE attempt_questions aq SET area_id = q.area_id, area_name = a.name
 FROM questions q JOIN areas a ON a.id = q.area_id
 WHERE aq.area_id IS NULL AND q.id = aq.question_id;
+
+-- --- Question images ----------------------------------------------------------------
+
+-- Images are stored once under the SHA-256 of their cleaned bytes and never change, so attempt snapshots that reference them stay valid. Question payloads reference images by hash; candidates only ever see per-attempt opaque tokens.
+CREATE TABLE IF NOT EXISTS images (
+    sha256      TEXT PRIMARY KEY CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    mime        TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg', 'image/webp')),
+    data        BYTEA NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

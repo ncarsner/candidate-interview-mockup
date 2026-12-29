@@ -24,11 +24,15 @@ from flask import (
 from .auth import enabled_providers, is_admin_email
 from .db import audit, cursor
 from .exams import ORDERINGS, check_blueprint, expire_overdue, load_blueprint
+from .images import SHA_RE, ImageError, image_response
+from .images import prepare as prepare_image
+from .images import store as store_image
 from .mailer import clean, invite_message, mail_enabled, send
 from .questions import (
     KINDS,
     ImportErrorList,
     build_presentation,
+    editor_items,
     normalize_bank,
     question_from_form,
     question_to_form,
@@ -177,40 +181,85 @@ def edit_question(qid=None):
             else:
                 kind = request.args.get("kind")
                 form = {"kind": kind if kind in KINDS else "multiple_choice", "roles": [], "points": "1"}
-            return render_template(
-                "admin/question_form.html", form=form, roles=roles, areas=areas, kinds=KINDS, qid=qid, used=used
-            )
+            return _question_page(form, form["kind"], roles, areas, qid, used)
 
         kind = existing["kind"] if existing else request.form.get("kind")
         if kind not in KINDS:
             abort(400)
-        data = question_from_form(request.form, kind)
+        form = request.form.copy()
+        try:
+            _store_uploads(cur, form)
+        except ImageError as exc:
+            flash(f"Image not accepted: {exc}.", "error")
+            return _rerender_question(form, kind, roles, areas, qid, used)
+        data = question_from_form(form, kind)
         if existing:
             data["id"] = existing["external_id"]  # ids are immutable once created
         else:
             cur.execute("SELECT 1 FROM questions WHERE external_id = %s", (data["id"],))
             if cur.fetchone():
                 flash(f"A question with id '{data['id']}' already exists.", "error")
-                return _rerender_question(request.form, kind, roles, areas, qid, used)
+                return _rerender_question(form, kind, roles, areas, qid, used)
         try:
             _, questions, _ = normalize_bank({"questions": [data]})
             upsert_bank(cur, [], questions)
         except ImportErrorList as exc:
             for err in exc.errors:
                 flash(err.split(": ", 1)[-1], "error")
-            return _rerender_question(request.form, kind, roles, areas, qid, used)
+            return _rerender_question(form, kind, roles, areas, qid, used)
         audit(cur, g.admin_email, "question_saved", detail={"external_id": data["id"]})
     flash("Question saved." + (" Past attempts keep the version they were given." if used else ""), "ok")
     return redirect(url_for("admin.questions"))
 
 
+def _store_uploads(cur, form):
+    """Store uploaded editor images and put their hashes into the form. File names are discarded."""
+    for field, upload in request.files.items():
+        prefix = field.removesuffix("file")
+        if prefix == field or not (prefix == "image_" or re.fullmatch(r"item_image_\d{1,2}_", prefix)):
+            continue
+        data = upload.read()
+        if not data:
+            continue
+        sha, mime, clean = prepare_image(data)
+        store_image(cur, sha, mime, clean)
+        form[f"{prefix}sha"] = sha
+        form.pop(f"{prefix}remove", None)
+
+
+def _question_page(form, kind, roles, areas, qid, used, status=200):
+    page = render_template(
+        "admin/question_form.html",
+        form=form,
+        items=editor_items(form, kind),
+        roles=roles,
+        areas=areas,
+        kinds=KINDS,
+        qid=qid,
+        used=used,
+    )
+    return page, status
+
+
 def _rerender_question(form, kind, roles, areas, qid, used):
     values = {k: form.get(k, "") for k in form}
     values.update(kind=kind, roles=form.getlist("roles"), multiple=form.get("multiple") == "on")
-    page = render_template(
-        "admin/question_form.html", form=values, roles=roles, areas=areas, kinds=KINDS, qid=qid, used=used
-    )
-    return page, 400
+    return _question_page(values, kind, roles, areas, qid, used, 400)
+
+
+def _admin_image_url(_token, sha):
+    return url_for("admin.image", sha=sha)
+
+
+@bp.route("/images/<sha>")
+@admin_required
+def image(sha):
+    if not SHA_RE.match(sha):
+        abort(404)
+    with cursor() as cur:
+        cur.execute("SELECT mime, data FROM images WHERE sha256 = %s", (sha,))
+        row = cur.fetchone() or abort(404)
+    return image_response(row)
 
 
 @bp.route("/questions/<int:qid>/preview")
@@ -222,7 +271,7 @@ def preview_question(qid):
             "SELECT q.*, a.name AS area_name FROM questions q JOIN areas a ON a.id = q.area_id WHERE q.id = %s", (qid,)
         )
         q = cur.fetchone() or abort(404)
-    view = render_view(q["kind"], q["payload"], build_presentation(q["kind"], q["payload"]))
+    view = render_view(q["kind"], q["payload"], build_presentation(q["kind"], q["payload"]), _admin_image_url)
     return render_template("admin/question_preview.html", q=q, view=view)
 
 
@@ -586,37 +635,44 @@ def delete_invite(invite_id):
 # --- Review & grading ----------------------------------------------------------
 
 
+def _review_image(item):
+    ref = item.get("image")
+    return {"url": url_for("admin.image", sha=ref["sha"]), "alt": ref["alt"]} if ref else None
+
+
 def _describe(kind, payload, answer_key, response):
-    """Turn stored ids into human-readable text for reviewers."""
+    """Turn stored ids into human-readable text (and images) for reviewers."""
+    view = {"image": _review_image(payload)}
     if kind == "multiple_choice":
         texts = {o["id"]: o["text"] for o in payload["options"]}
-        return {
-            "options": [
-                {
-                    "text": o["text"],
-                    "correct": o["id"] in answer_key["correct"],
-                    "chosen": bool(response) and o["id"] in response.get("choices", []),
-                }
-                for o in payload["options"]
-            ],
-            "chosen": [texts[c] for c in (response or {}).get("choices", []) if c in texts],
-        }
+        view["options"] = [
+            {
+                "text": o["text"],
+                "image": _review_image(o),
+                "correct": o["id"] in answer_key["correct"],
+                "chosen": bool(response) and o["id"] in response.get("choices", []),
+            }
+            for o in payload["options"]
+        ]
+        view["chosen"] = [texts[c] for c in (response or {}).get("choices", []) if c in texts]
+        return view
     if kind == "matching":
-        left = {o["id"]: o["text"] for o in payload["left"]}
+        left = {o["id"]: o for o in payload["left"]}
         right = {o["id"]: o["text"] for o in payload["right"]}
         given = (response or {}).get("pairs", {})
-        return {
-            "pairs": [
-                {
-                    "left": left[lid],
-                    "expected": right[rid],
-                    "given": right.get(given.get(lid), "—"),
-                    "ok": given.get(lid) == rid,
-                }
-                for lid, rid in answer_key["pairs"].items()
-            ]
-        }
-    return {"text": (response or {}).get("text", ""), "rubric": answer_key.get("rubric", "")}
+        view["pairs"] = [
+            {
+                "left": left[lid]["text"],
+                "image": _review_image(left[lid]),
+                "expected": right[rid],
+                "given": right.get(given.get(lid), "—"),
+                "ok": given.get(lid) == rid,
+            }
+            for lid, rid in answer_key["pairs"].items()
+        ]
+        return view
+    view.update(text=(response or {}).get("text", ""), rubric=answer_key.get("rubric", ""))
+    return view
 
 
 def area_subtotals(items):
