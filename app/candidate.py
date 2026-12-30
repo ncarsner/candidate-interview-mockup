@@ -4,7 +4,8 @@ from flask import Blueprint, abort, flash, jsonify, redirect, render_template, r
 
 from .auth import enabled_providers
 from .db import audit, cursor
-from .exams import ExamUnavailable, current_question, record_answer, remaining_seconds, start_attempt
+from .exams import ExamUnavailable, current_question, record_answer, remaining_seconds, served_question, start_attempt
+from .images import image_response
 from .questions import render_view
 from .security import candidate_required, hash_token, limiter
 
@@ -119,7 +120,7 @@ def question():
             return redirect(url_for("candidate.done"))
         cur.execute("SELECT count(*) AS n FROM attempt_questions WHERE attempt_id = %s", (attempt["id"],))
         total = cur.fetchone()["n"]
-    view = render_view(row["kind"], row["payload"], row["presentation"])
+    view = render_view(row["kind"], row["payload"], row["presentation"], _candidate_image_url)
     return render_template(
         "candidate/question.html",
         invite=inv,
@@ -128,6 +129,26 @@ def question():
         total=total,
         remaining=remaining_seconds(attempt, row),
     )
+
+
+def _candidate_image_url(token, _sha):
+    return url_for("candidate.image", token=token)
+
+
+@bp.route("/exam/image/<token>")
+@candidate_required
+@limiter.limit("240 per minute")
+def image(token):
+    """An image of the question currently on screen, by its per-attempt token. Anything else is a 404."""
+    with cursor() as cur:
+        _inv, attempt = _load(cur, session["candidate_invite_id"])
+        row = served_question(cur, attempt["id"]) if attempt else None
+        sha = dict((row or {}).get("presentation", {}).get("images", [])).get(token)
+        if sha is None:
+            abort(404)
+        cur.execute("SELECT mime, data FROM images WHERE sha256 = %s", (sha,))
+        img = cur.fetchone() or abort(404)
+    return image_response(img)
 
 
 @bp.route("/exam/question/<int:position>", methods=["POST"])

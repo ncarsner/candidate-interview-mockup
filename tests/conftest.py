@@ -52,7 +52,7 @@ def db(app):
         with cursor() as cur:
             cur.execute(
                 "TRUNCATE audit_events, attempt_questions, attempts, invites, blueprint_allocations, "
-                "blueprint_versions, exams, question_roles, questions, areas, roles, admins RESTART IDENTITY CASCADE"
+                "blueprint_versions, exams, question_roles, questions, images, areas, roles, admins RESTART IDENTITY CASCADE"
             )
             upsert_bank(cur, *normalize_bank(json.loads(SAMPLE.read_text())))
         yield cursor
@@ -63,8 +63,16 @@ def client(app, db):
     return app.test_client()
 
 
-def make_exam(db, allocations: list[dict[str, Any]] | None = None, ordering="shuffled", **overrides):
+def make_exam(
+    db,
+    allocations: list[dict[str, Any]] | None = None,
+    ordering="shuffled",
+    controls: dict[str, Any] | None = None,
+    **overrides,
+):
     """Create an exam with blueprint version 1.
+
+    `controls` may set `control_types`, `control_every`, `control_earliest` and `anchors` (question external ids).
 
     Without `allocations`, the blueprint is one allocation built from the legacy-style `kinds`, `categories` (area names) and `levels` filters and `question_count`. Each allocation is a dict with `count` and optional `areas` (slugs), `kinds` and `levels`.
     """
@@ -102,10 +110,19 @@ def make_exam(db, allocations: list[dict[str, Any]] | None = None, ordering="shu
             ),
         )
         exam_id = cur.fetchone()["id"]
+        c = controls or {}
         cur.execute(
-            "INSERT INTO blueprint_versions (exam_id, version, ordering, created_by) VALUES (%s, 1, %s, 'test') "
-            "RETURNING id",
-            (exam_id, ordering),
+            "INSERT INTO blueprint_versions (exam_id, version, ordering, control_types, control_every, control_earliest, "
+            "anchor_ids, created_by) SELECT %s, 1, %s, %s, %s, %s, "
+            "coalesce((SELECT array_agg(id) FROM questions WHERE external_id = ANY(%s)), '{}'), 'test' RETURNING id",
+            (
+                exam_id,
+                ordering,
+                c.get("control_types", []),
+                c.get("control_every"),
+                c.get("control_earliest", 5),
+                c.get("anchors", []),
+            ),
         )
         blueprint_id = cur.fetchone()["id"]
         for position, a in enumerate(allocations, 1):

@@ -5,7 +5,7 @@
       {% for opt in view.options %}
         <label class="choice">
           <input type="{{ 'checkbox' if view.multiple else 'radio' }}" name="choice" value="{{ opt.id }}">
-          <span>{{ opt.text }}</span>
+          <span>{% if opt.image %}<img class="q-image q-image-item" src="{{ opt.image.url }}" alt="{{ opt.image.alt }}">{% endif %}{{ opt.text }}</span>
         </label>
       {% endfor %}
     </fieldset>
@@ -16,7 +16,7 @@
       <table class="matching">
         {% for item in view.left %}
           <tr>
-            <th scope="row"><label for="m-{{ item.id }}">{{ item.text }}</label></th>
+            <th scope="row"><label for="m-{{ item.id }}">{% if item.image %}<img class="q-image q-image-item" src="{{ item.image.url }}" alt="{{ item.image.alt }}">{% endif %}{{ item.text }}</label></th>
             <td>
               <select id="m-{{ item.id }}" name="match-{{ item.id }}">
                 <option value="">Choose...</option>

@@ -13,6 +13,10 @@
   <dt>Role</dt><dd>{{ exam.role_name }}</dd>
   <dt>Draws</dt><dd>{{ exam.question_count }} questions{% if blueprint %}, blueprint v{{ blueprint.version }}, {{ 'grouped by allocation' if blueprint.ordering == 'grouped' else 'shuffled' }}{% endif %}{% if not feasible %} <span class="warn">(the pool can't fill this blueprint; candidates can't start)</span>{% endif %}</dd>
   <dt>Time</dt><dd>{{ exam.time_limit_minutes }} min{% if exam.default_question_seconds %}, {{ exam.default_question_seconds }}s/question default{% endif %}</dd>
+  {% if controls %}
+  <dt>Controls</dt><dd>{{ controls.count }} per attempt, from question {{ controls.control_earliest }}{% if controls.control_types %}: {% for t in controls.control_types %}{{ 'attention' if t == 'attention' else 'AI-assistance' }}{{ ' and ' if not loop.last }}{% endfor %} checks, one per {{ controls.control_every }} questions{% endif %}{% if controls.anchors %}; anchors {{ controls.anchors|join(', ') }}{% endif %}
+    {% for p in controls.problems %}<br><span class="warn">{{ p }}</span>{% endfor %}</dd>
+  {% endif %}
   <dt>Status</dt><dd>{{ 'Active' if exam.active else 'Inactive' }}</dd>
 </dl>
 

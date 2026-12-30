@@ -10,7 +10,7 @@ from flask import current_app
 from psycopg2.extras import Json
 
 from .db import audit
-from .questions import auto_grade, build_presentation, parse_response
+from .questions import UNSCORED_CONTROLS, auto_grade, build_presentation, parse_response
 
 
 class ExamUnavailable(Exception):
@@ -39,7 +39,8 @@ def load_blueprint(cur, blueprint_id):
 def _role_pool(cur, role_id):
     cur.execute(
         "SELECT q.id, q.area_id, q.kind, q.level FROM questions q "
-        "JOIN question_roles qr ON qr.question_id = q.id WHERE qr.role_id = %s AND q.active ORDER BY q.id",
+        "JOIN question_roles qr ON qr.question_id = q.id WHERE qr.role_id = %s AND q.active AND q.control IS NULL "
+        "ORDER BY q.id",
         (role_id,),
     )
     return cur.fetchall()
@@ -113,6 +114,104 @@ def draw_questions(cur, role_id, blueprint):
     return drawn
 
 
+# --- Control questions ------------------------------------------------------------------------
+# Attention and AI-assistance checks are drawn at one per `control_every` regular questions (at least one when enabled); every selected anchor is included. Controls count toward the exam's question total. The eligible positions, from `control_earliest` (never below 5) to the last question, are split into one block per control, and each control lands at a random position within its block.
+
+MIN_CONTROL_POSITION = 5
+
+
+def control_count(regular, controls):
+    """Number of controls an attempt receives for `regular` blueprint questions and the given control settings."""
+    every = controls["control_every"]
+    drawn = max(1, regular // every) if controls["control_types"] and every else 0
+    return drawn + len(controls["anchor_ids"])
+
+
+def _control_pool(cur, role_id, control):
+    cur.execute(
+        "SELECT q.id FROM questions q JOIN question_roles qr ON qr.question_id = q.id "
+        "WHERE qr.role_id = %s AND q.active AND q.control = %s ORDER BY q.id",
+        (role_id, control),
+    )
+    return [r["id"] for r in cur.fetchall()]
+
+
+def _type_counts(drawn, types, start=0):
+    """Split `drawn` controls across the enabled types as evenly as possible, starting at `start`."""
+    counts = dict.fromkeys(types, 0)
+    for i in range(drawn):
+        counts[types[(start + i) % len(types)]] += 1
+    return counts
+
+
+def check_controls(cur, role_id, regular, controls):
+    """Problems with a blueprint's control settings, as messages for the exam editor. Empty when they are valid."""
+    types, anchors = controls["control_types"], controls["anchor_ids"]
+    if not types and not anchors:
+        return []
+    errors = []
+    earliest = controls["control_earliest"]
+    if earliest < MIN_CONTROL_POSITION:
+        errors.append(f"Controls can't appear before question {MIN_CONTROL_POSITION}.")
+    if types and not controls["control_every"]:
+        errors.append("Set how often controls appear (one per N questions).")
+        return errors
+    k = control_count(regular, controls)
+    total = regular + k
+    if total < earliest or total - earliest + 1 < k:
+        errors.append(
+            f"This exam has {total} questions including {k} controls, but controls can only appear from question "
+            f"{earliest}. Add questions, lower the earliest position, or use fewer controls."
+        )
+    if total > 200:
+        errors.append("An exam can have at most 200 questions including controls.")
+    if types:
+        # Types are filled in rotation from a random start, so each type may need up to its rounded-up share.
+        need = -(-(k - len(anchors)) // len(types))
+        for control in types:
+            available = len(_control_pool(cur, role_id, control))
+            if available < need:
+                label = "attention checks" if control == "attention" else "AI-assistance checks"
+                errors.append(f"This exam needs {need} active {label} for the role, but only {available} exist.")
+    if anchors:
+        valid = set(_control_pool(cur, role_id, "anchor"))
+        if not set(anchors) <= valid:
+            errors.append("Every selected calibration anchor must be an active anchor question for this role.")
+    return errors
+
+
+def place_controls(regular, controls, earliest):
+    """Interleave controls with regular questions. Returns the combined sequence in presentation order."""
+    k, total = len(controls), len(regular) + len(controls)
+    span = total - earliest + 1
+    positions = []
+    for j in range(k):
+        lo, hi = earliest + (j * span) // k, earliest + ((j + 1) * span) // k - 1
+        positions.append(_rng.randint(lo, hi))
+    slots = dict(zip(positions, controls, strict=True))
+    rest = iter(regular)
+    return [slots[p] if p in slots else next(rest) for p in range(1, total + 1)]
+
+
+def draw_controls(cur, role_id, regular, blueprint):
+    """Draw the control questions for an attempt: [(control type, question id)] in random order."""
+    types, anchors = blueprint["control_types"], blueprint["anchor_ids"]
+    if not types and not anchors:
+        return []
+    if check_controls(cur, role_id, regular, blueprint):
+        raise ExamUnavailable("This exam can't be started right now. Please contact the hiring team.")
+    drawn = [("anchor", qid) for qid in anchors]
+    if types:
+        counts = _type_counts(control_count(regular, blueprint) - len(anchors), types, _rng.randrange(len(types)))
+        for control, n in counts.items():
+            pool = _control_pool(cur, role_id, control)
+            if len(pool) < n:
+                raise ExamUnavailable("This exam can't be started right now. Please contact the hiring team.")
+            drawn += [(control, qid) for qid in _rng.sample(pool, n)]
+    _rng.shuffle(drawn)
+    return drawn
+
+
 def start_attempt(cur, invite, exam, actor):
     """Create the attempt for an invite (idempotent). Returns the attempt row."""
     cur.execute("SELECT * FROM attempts WHERE invite_id = %s", (invite["id"],))
@@ -123,11 +222,13 @@ def start_attempt(cur, invite, exam, actor):
     blueprint = load_blueprint(cur, exam["blueprint_id"]) if exam.get("blueprint_id") else None
     if blueprint is None:
         raise ExamUnavailable("This exam can't be started right now. Please contact the hiring team.")
-    drawn = draw_questions(cur, exam["role_id"], blueprint)
+    regular = [(allocation, None, qid) for allocation, qid in draw_questions(cur, exam["role_id"], blueprint)]
+    controls = [(None, control, qid) for control, qid in draw_controls(cur, exam["role_id"], len(regular), blueprint)]
+    drawn = place_controls(regular, controls, blueprint["control_earliest"]) if controls else regular
     cur.execute(
         "SELECT q.id, q.kind, q.prompt, q.payload, q.answer_key, q.points, q.time_limit_seconds, "
         "q.area_id, a.name AS area_name FROM questions q JOIN areas a ON a.id = q.area_id WHERE q.id = ANY(%s)",
-        ([qid for _, qid in drawn],),
+        ([qid for _, _, qid in drawn],),
     )
     rows = {q["id"]: q for q in cur.fetchall()}
 
@@ -139,7 +240,7 @@ def start_attempt(cur, invite, exam, actor):
             exam["id"],
             blueprint["id"],
             timedelta(minutes=exam["time_limit_minutes"]),
-            sum(rows[qid]["points"] for _, qid in drawn),
+            sum(rows[qid]["points"] for _, control, qid in drawn if control not in UNSCORED_CONTROLS),
         ),
     )
     attempt = cur.fetchone()
@@ -147,12 +248,12 @@ def start_attempt(cur, invite, exam, actor):
         cur.execute("SELECT * FROM attempts WHERE invite_id = %s", (invite["id"],))
         return cur.fetchone()
 
-    for position, (allocation, qid) in enumerate(drawn, 1):
+    for position, (allocation, control, qid) in enumerate(drawn, 1):
         q = rows[qid]
         cur.execute(
             "INSERT INTO attempt_questions (attempt_id, position, question_id, kind, prompt, payload, "
-            "answer_key, points, time_limit_seconds, presentation, area_id, area_name, allocation) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "answer_key, points, time_limit_seconds, presentation, area_id, area_name, allocation, control, scored) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 attempt["id"],
                 position,
@@ -167,6 +268,8 @@ def start_attempt(cur, invite, exam, actor):
                 q["area_id"],
                 q["area_name"],
                 allocation,
+                control,
+                control not in UNSCORED_CONTROLS,
             ),
         )
     audit(
@@ -247,6 +350,18 @@ def current_question(cur, attempt_id, actor):
             _time_out(cur, row)
             continue
         return attempt, row
+
+
+def served_question(cur, attempt_id):
+    """The question on screen now (served, unanswered and within its deadline), without serving a new one or changing any state."""
+    cur.execute(
+        "SELECT aq.* FROM attempt_questions aq JOIN attempts a ON a.id = aq.attempt_id "
+        "WHERE aq.attempt_id = %s AND a.status = 'in_progress' AND aq.served_at IS NOT NULL "
+        "AND aq.answered_at IS NULL AND NOT aq.timed_out AND now() <= aq.deadline_at + %s "
+        "ORDER BY aq.position LIMIT 1",
+        (attempt_id, _grace()),
+    )
+    return cur.fetchone()
 
 
 def _time_out(cur, row):

@@ -83,3 +83,9 @@ table.matching select { width: 100%; }
 .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--line); margin-bottom: 1.25rem; flex-wrap: wrap; }
 .tabs a { padding: 0.5rem 0.9rem; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; text-transform: capitalize; }
 .tabs a.current { color: var(--fg); border-bottom-color: var(--accent); }
+
+/* Question images scale to the viewport so they stay legible on phone-width screens. */
+.q-figure { margin: 0 0 1.25rem; }
+.q-image { display: block; max-width: 100%; height: auto; }
+.q-image-item { max-height: 6rem; margin: 0.25rem 0; }
+.q-image-thumb { max-height: 4rem; }

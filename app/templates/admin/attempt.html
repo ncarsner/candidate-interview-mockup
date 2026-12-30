@@ -11,6 +11,14 @@
   <dt>Submitted</dt><dd>{{ att.submitted_at.strftime('%Y-%m-%d %H:%M:%S') if att.submitted_at else '—' }}</dd>
   <dt>Score</dt><dd><strong>{{ total|float|round(2) }} / {{ att.max_score|float|round(2) }}</strong>{% if pending %} · {{ pending }} awaiting manual grading{% endif %}</dd>
   <dt>By area</dt><dd>{% for t in subtotals %}{{ t.area }} {{ t.score|float|round(2) }} / {{ t.max|float|round(2) }}{% if t.pending %} ({{ t.pending }} ungraded){% endif %}{{ '; ' if not loop.last }}{% endfor %}</dd>
+  {% if controls.attention or controls.ai_check or controls.anchor_max %}
+  <dt>Controls</dt><dd>
+    {% if controls.attention %}Attention checks passed: {{ controls.attention_passed }} / {{ controls.attention }}{% endif %}
+    {% if controls.ai_check %}{{ '· ' if controls.attention }}AI-assistance flags: {{ controls.ai_flags }} / {{ controls.ai_check }}{% endif %}
+    {% if controls.anchor_max %}{{ '· ' if controls.attention or controls.ai_check }}Anchors: {{ controls.anchor_score|float|round(2) }} / {{ controls.anchor_max|float|round(2) }}{% endif %}
+    <span class="muted small">(advisory; review before drawing conclusions)</span>
+  </dd>
+  {% endif %}
   <dt>Integrity signals</dt><dd>{{ flags }} (tab switches / pastes; informational only)</dd>
 </dl>
 
@@ -23,25 +31,26 @@
   {% for it in items %}
   <section class="card review">
     <header class="heading-row">
-      <h3>Q{{ it.position }} · {{ it.kind.replace('_', ' ') }} <span class="muted small">{{ it.external_id }} · {{ it.area_name }} · {{ it.level }}</span></h3>
+      <h3>Q{{ it.position }} · {{ it.kind.replace('_', ' ') }}{% if it.control %} · <span class="{{ 'warn' if it.control_result.flag }}">{{ {'attention': 'Attention check', 'anchor': 'Calibration anchor', 'ai_check': 'AI-assistance check'}[it.control] }}: {{ it.control_result.result }}</span>{% endif %} <span class="muted small">{{ it.external_id }} · {{ it.area_name }} · {{ it.level }}</span></h3>
       <span class="muted small">
         {% if it.timed_out and not it.answered_at %}timed out / unanswered{% elif it.seconds_taken is not none %}{{ it.seconds_taken }}s{% endif %}
         {% if it.time_limit_seconds %} (limit {{ it.time_limit_seconds }}s){% endif %}
       </span>
     </header>
     <div class="prompt">{{ it.prompt }}</div>
+    {% if it.view.image %}<figure class="q-figure"><img class="q-image" src="{{ it.view.image.url }}" alt="{{ it.view.image.alt }}"></figure>{% endif %}
 
     {% if it.kind == 'multiple_choice' %}
       <ul class="options">
         {% for o in it.view.options %}
-          <li class="{{ 'correct' if o.correct }} {{ 'chosen' if o.chosen }}">{{ o.text }}{% if o.correct %} ✓{% endif %}{% if o.chosen %} ← chosen{% endif %}</li>
+          <li class="{{ 'correct' if o.correct }} {{ 'chosen' if o.chosen }}">{% if o.image %}<img class="q-image q-image-item" src="{{ o.image.url }}" alt="{{ o.image.alt }}">{% endif %}{{ o.text }}{% if o.correct %} ✓{% endif %}{% if o.chosen %} ← chosen{% endif %}</li>
         {% endfor %}
       </ul>
     {% elif it.kind == 'matching' %}
       <table class="data">
         <thead><tr><th>Item</th><th>Expected</th><th>Given</th></tr></thead>
         {% for p in it.view.pairs %}
-          <tr class="{{ 'ok' if p.ok else 'bad' }}"><td>{{ p.left }}</td><td>{{ p.expected }}</td><td>{{ p.given }}</td></tr>
+          <tr class="{{ 'ok' if p.ok else 'bad' }}"><td>{% if p.image %}<img class="q-image q-image-item" src="{{ p.image.url }}" alt="{{ p.image.alt }}">{% endif %}{{ p.left }}</td><td>{{ p.expected }}</td><td>{{ p.given }}</td></tr>
         {% endfor %}
       </table>
     {% else %}
@@ -50,10 +59,14 @@
     {% endif %}
 
     <div class="grade row">
+      {% if not it.scored %}
+      <span class="muted small">Not scored (control question).</span>
+      {% else %}
       <label>Score (auto: {{ it.auto_score|float|round(2) if it.auto_score is not none else '—' }}) / {{ it.points|float|round(2) }}
         <input type="number" step="0.01" min="0" max="{{ it.points }}" name="score-{{ it.position }}"
                value="{{ it.manual_score if it.manual_score is not none else '' }}" placeholder="{{ 'override' if it.auto_score is not none else 'required' }}">
       </label>
+      {% endif %}
       <label class="grow">Note <input name="note-{{ it.position }}" value="{{ it.reviewer_note }}" maxlength="2000"></label>
     </div>
   </section>

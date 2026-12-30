@@ -31,7 +31,12 @@ class Config:
     PERMANENT_SESSION_LIFETIME = timedelta(hours=int(os.environ.get("SESSION_HOURS", "8")))
 
     WTF_CSRF_TIME_LIMIT = None  # tied to the session instead; exams can run long.
-    MAX_CONTENT_LENGTH = 2 * 1024 * 1024  # bounds question-bank uploads and answers.
+
+    # Question images (PNG, JPEG, WebP): the largest single image, and the total for one question's prompt and items.
+    IMAGE_MAX_BYTES = int(os.environ.get("IMAGE_MAX_BYTES", str(1024 * 1024)))
+    IMAGE_MAX_QUESTION_BYTES = int(os.environ.get("IMAGE_MAX_QUESTION_BYTES", str(4 * 1024 * 1024)))
+    # Bounds question-bank uploads, answers and editor image uploads (one question's images plus the form).
+    MAX_CONTENT_LENGTH = max(2 * 1024 * 1024, IMAGE_MAX_QUESTION_BYTES + 1024 * 1024)
 
     # Number of reverse proxies in front of the app (for correct client IP/scheme).
     TRUSTED_PROXIES = int(os.environ.get("TRUSTED_PROXIES", "0"))

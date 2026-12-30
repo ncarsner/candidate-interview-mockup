@@ -7,6 +7,7 @@
   <p class="meta muted">{{ q.area_name }} · {{ q.points|float|round(2) }} pt{{ '' if q.points == 1 else 's' }}
     {% if q.time_limit_seconds %} · {{ q.time_limit_seconds }}s limit{% endif %}</p>
   <div class="prompt">{{ q.prompt }}</div>
+  {% if view.image %}<figure class="q-figure"><img class="q-image" src="{{ view.image.url }}" alt="{{ view.image.alt }}"></figure>{% endif %}
   {% with kind = q.kind %}{% include "_question_fields.html" %}{% endwith %}
 </div>
 {% endblock %}
