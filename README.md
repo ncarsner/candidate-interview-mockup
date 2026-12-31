@@ -123,3 +123,9 @@ uv.lock           # exact pinned versions (managed by uv)
 Dockerfile        # uv build stage → slim non-root runtime image
 docker-compose.yml        # web, db, redis, maintenance
 ```
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull request. Security problems go through the private reporting process in [SECURITY.md](SECURITY.md).
+
+Released under the [MIT License](LICENSE).

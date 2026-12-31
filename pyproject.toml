@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "Security-focused take-home screening exams for technical candidates."
 readme = "README.md"
 requires-python = ">=3.13"
-license = { text = "Proprietary" }
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "authlib>=1.9.10",
     "flask>=3.1.3",
